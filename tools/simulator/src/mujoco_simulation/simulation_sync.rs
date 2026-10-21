@@ -187,13 +187,13 @@ fn sync_simulation_hierarchy(
                 .trigger(MujocoSyncData::<MjsMesh>::new);
         } else {
             let mut entity_commands = commands.spawn((
-                MujocoItemName::<MjsMesh>::new(mesh.name().to_owned()),
+                MujocoItemName::new::<MjsMesh>(mesh.name().to_owned()),
                 MujocoItemOf(e.entity()),
                 ChildOf(e.entity()),
                 Name::new(format!("{} (Asset type: MjsMesh)", mesh.name())),
             ));
             if let Some(id) = mesh.id() {
-                entity_commands.insert(MujocoItemId::<MjsMesh>::new(id));
+                entity_commands.insert(MujocoItemId::new::<MjsMesh>(id));
             }
             entities_to_retain.insert(entity_commands.id());
             entity_commands.trigger(MujocoSyncData::<MjsMesh>::new);
@@ -208,13 +208,13 @@ fn sync_simulation_hierarchy(
                 .trigger(MujocoSyncData::<MjsMaterial>::new);
         } else {
             let mut entity_commands = commands.spawn((
-                MujocoItemName::<MjsMaterial>::new(material.name().to_owned()),
+                MujocoItemName::new::<MjsMaterial>(material.name().to_owned()),
                 MujocoItemOf(e.entity()),
                 ChildOf(e.entity()),
                 Name::new(format!("{} (Asset type: MjsMaterial)", material.name())),
             ));
             if let Some(id) = material.id() {
-                entity_commands.insert(MujocoItemId::<MjsMaterial>::new(id));
+                entity_commands.insert(MujocoItemId::new::<MjsMaterial>(id));
             }
             entities_to_retain.insert(entity_commands.id());
             entity_commands.trigger(MujocoSyncData::<MjsMaterial>::new);
@@ -238,13 +238,13 @@ fn sync_simulation_hierarchy(
             entity
         } else {
             let mut entity_commands = commands.spawn((
-                MujocoItemName::<MjsBody>::new(body.name().to_owned()),
+                MujocoItemName::new::<MjsBody>(body.name().to_owned()),
                 MujocoItemOf(sim),
                 ChildOf(parent),
                 Name::new(format!("{} (MjsBody)", body.name())),
             ));
             if let Some(id) = body.id() {
-                entity_commands.insert(MujocoItemId::<MjsBody>::new(id));
+                entity_commands.insert(MujocoItemId::new::<MjsBody>(id));
             }
             entities_to_retain.insert(entity_commands.id());
             entity_commands.trigger(MujocoSyncData::<MjsBody>::new);
@@ -264,13 +264,13 @@ fn sync_simulation_hierarchy(
                     .trigger(MujocoSyncData::<MjsGeom>::new);
             } else {
                 let mut entity_commands = commands.spawn((
-                    MujocoItemName::<MjsGeom>::new(geom.name().to_owned()),
+                    MujocoItemName::new::<MjsGeom>(geom.name().to_owned()),
                     MujocoItemOf(sim),
                     ChildOf(body_entity),
                     Name::new(format!("{} (MjsGeom)", geom.name())),
                 ));
                 if let Some(id) = geom.id() {
-                    entity_commands.insert(MujocoItemId::<MjsGeom>::new(id));
+                    entity_commands.insert(MujocoItemId::new::<MjsGeom>(id));
                 }
                 entities_to_retain.insert(entity_commands.id());
                 entity_commands.trigger(MujocoSyncData::<MjsGeom>::new);

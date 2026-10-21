@@ -18,6 +18,7 @@ use crate::{
 
 /// See: https://mujoco.readthedocs.io/en/stable/APIreference/APItypes.html#mjsmesh
 #[derive(Component, Reflect, Clone)]
+#[reflect(Component)]
 #[component(immutable)]
 pub struct MujocoMeshAsset {
     pub data: MujocoMeshData,
@@ -106,13 +107,13 @@ impl MujocoMeshAsset {
 
     fn extract_mesh(
         e: On<MujocoSyncData<MjsMesh>>,
-        mesh: Query<(&MujocoItemId<MjsMesh>, &MujocoItemOf)>,
+        mesh: Query<(&MujocoItemId, &MujocoItemOf)>,
         simulation: Query<(&MujocoSimulationData, &MujocoSimulation)>,
         mut spec_assets: ResMut<Assets<MujocoSpec>>,
         mut commands: Commands,
     ) -> Result {
         let (id, &MujocoItemOf(sim_entity)) = mesh.get(e.entity())?;
-        let id = **id;
+        let id = id.id();
 
         let (data, sim) = simulation.get(sim_entity)?;
 

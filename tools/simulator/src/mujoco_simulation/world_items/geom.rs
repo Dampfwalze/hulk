@@ -1,14 +1,14 @@
 use bevy::prelude::*;
 use mujoco_rs::wrappers::{
     MjtGeom,
-    mj_editing::{MjsGeom, MjsHfield, MjsMaterial, MjsMesh},
+    mj_editing::{MjsGeom, MjsMaterial, MjsMesh},
 };
 
 use crate::mujoco_simulation::{
     MujocoSimulationData,
-    assets::MujocoAssetHandle,
+    assets::{MujocoAssetHandle, material::MujocoMaterialAsset},
     conversion::MujocoToBevy,
-    identification::{MujocoItemId, MujocoItemIndex, MujocoItemName, MujocoItemOf, Required},
+    identification::{MujocoItemId, MujocoItemIndex, MujocoItemOf},
     simulation_sync::MujocoSyncData,
 };
 
@@ -48,12 +48,12 @@ pub enum MujocoGeomType {
 
 #[derive(Component, Reflect, Debug)]
 #[reflect(Component)]
-#[require(MujocoItemName<MjsGeom> = Required, Transform, Visibility)]
+#[require(Transform, Visibility)]
 #[component(immutable)]
 pub struct MujocoGeom {
     type_: MujocoGeomType,
     material: Option<Entity>,
-    rgba: LinearRgba,
+    rgba: Option<LinearRgba>,
 }
 
 impl MujocoGeom {
@@ -65,17 +65,36 @@ impl MujocoGeom {
 
     fn extract_geom(
         e: On<MujocoSyncData<MjsGeom>>,
-        geom: Query<(&MujocoItemId<MjsGeom>, &MujocoItemOf)>,
+        geom: Query<(&MujocoItemId, &MujocoItemOf)>,
         simulation: Query<(&MujocoSimulationData, &MujocoItemIndex)>,
         mut commands: Commands,
     ) -> Result {
         let (id, &MujocoItemOf(sim_entity)) = geom.get(e.entity())?;
-        let id = **id;
+        let id = id.id();
 
         let (data, index) = simulation.get(sim_entity)?;
 
         let m = data.model();
+
         let size: Vec3 = m.geom_size()[id].to_bevy();
+
+        let material = if let matid = m.geom_matid()[id]
+            && matid >= 0
+        {
+            Some(
+                index
+                    .get_by_id::<MjsMaterial>(matid as usize)
+                    .ok_or("No entity found for material")?,
+            )
+        } else {
+            None
+        };
+
+        let rgba: LinearRgba = m.geom_rgba()[id].to_bevy();
+
+        // Match MuJoCo's exact default-value comparison, including alpha.
+        let rgba =
+            (material.is_none() || rgba != LinearRgba::new(0.5, 0.5, 0.5, 1.0)).then_some(rgba);
 
         commands.entity(e.entity()).insert((
             MujocoGeom {
@@ -84,17 +103,19 @@ impl MujocoGeom {
                         half_extents: size.truncate(),
                         grid_spacing: size.z,
                     },
-                    MjtGeom::mjGEOM_HFIELD => MujocoGeomType::HeightField(
-                        if let dataid = m.geom_dataid()[id]
-                            && dataid >= 0
-                        {
-                            index
-                                .get_by_id::<MjsHfield>(dataid as usize)
-                                .ok_or("No entity found for heightfield")?
-                        } else {
-                            return Err("mjGEOM_HFIELD should have valid dataid".into());
-                        },
-                    ),
+                    MjtGeom::mjGEOM_HFIELD => todo!("Implement heightfield entity lookup"),
+                    // MujocoGeomType::HeightField(
+                    //     if let dataid = m.geom_dataid()[id]
+                    //         && dataid >= 0
+                    //     {
+
+                    //         // index
+                    //         //     .get_by_id::<MjsHfield>(dataid as usize)
+                    //         //     .ok_or("No entity found for heightfield")?
+                    //     } else {
+                    //         return Err("mjGEOM_HFIELD should have valid dataid".into());
+                    //     },
+                    // ),
                     MjtGeom::mjGEOM_SPHERE => MujocoGeomType::Sphere { radius: size.x },
                     MjtGeom::mjGEOM_CAPSULE => MujocoGeomType::Capsule {
                         radius: size.x,
@@ -120,18 +141,8 @@ impl MujocoGeom {
                     MjtGeom::mjGEOM_SDF => MujocoGeomType::Sdf,
                     _ => return Err("Geom has unknown type".into()),
                 },
-                material: if let matid = m.geom_matid()[id]
-                    && matid >= 0
-                {
-                    Some(
-                        index
-                            .get_by_id::<MjsMaterial>(matid as usize)
-                            .ok_or("No entity found for material")?,
-                    )
-                } else {
-                    None
-                },
-                rgba: m.geom_rgba()[id].to_bevy(),
+                material,
+                rgba,
             },
             Transform {
                 translation: m.geom_pos()[id].to_bevy(),
@@ -145,13 +156,13 @@ impl MujocoGeom {
 
     fn build_geom_entity(
         e: On<Insert<MujocoGeom>>,
-        query: Query<&MujocoGeom>,
+        query: Query<(&MujocoGeom, Option<&MeshMaterial3d<StandardMaterial>>)>,
         mesh_assets: Query<&MujocoAssetHandle<Mesh>>,
-        material_assets: Query<&MujocoAssetHandle<StandardMaterial>>,
+        material_assets: Query<(&MujocoMaterialAsset, &MujocoAssetHandle<StandardMaterial>)>,
         mut m_assets: ResMut<Assets<StandardMaterial>>,
         mut commands: Commands,
     ) -> Result {
-        let geom = query.get(e.entity)?;
+        let (geom, owned_material) = query.get(e.entity)?;
 
         let mut entity_commands = commands.entity(e.entity);
 
@@ -172,17 +183,36 @@ impl MujocoGeom {
             }
         }
 
-        if let Some(material_entity) = geom.material {
-            let handle = material_assets.get(material_entity)?;
+        let effective_material = if let Some(material_entity) = geom.material {
+            let (material, base_handle) = material_assets.get(material_entity)?;
 
-            entity_commands.insert(MujocoAssetHandle::<StandardMaterial>(handle.0.clone()));
+            let mut effective = m_assets
+                .get(&base_handle.0)
+                .ok_or("Base material asset is not loaded")?
+                .clone();
+
+            if let Some(rgba) = geom.rgba {
+                material.apply_bevy_rgba(&mut effective, rgba);
+            }
+
+            effective
         } else {
-            warn!("TODO: Use RGBA instead: {:?}", geom.rgba);
-
-            entity_commands.insert(MeshMaterial3d(m_assets.add(StandardMaterial {
-                base_color: geom.rgba.into(),
+            StandardMaterial {
+                base_color: geom
+                    .rgba
+                    .ok_or("Geom without a material must have RGBA")?
+                    .into(),
                 ..Default::default()
-            })));
+            }
+        };
+
+        // Each geom owns its render material; source asset handles stay on material entities.
+        if let Some(owned) = owned_material
+            && let Some(mut existing) = m_assets.get_mut(&owned.0)
+        {
+            *existing = effective_material;
+        } else {
+            entity_commands.insert(MeshMaterial3d(m_assets.add(effective_material)));
         }
 
         Ok(())

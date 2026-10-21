@@ -7,13 +7,13 @@ use mujoco_rs::wrappers::{MjData, mj_editing::MjsBody, traits::ModelType};
 use crate::mujoco_simulation::{
     MujocoSimulationData,
     conversion::MujocoToBevy,
-    identification::{MujocoItemId, MujocoItemName, MujocoItemOf, Required},
+    identification::{MujocoItemId, MujocoItemOf},
     simulation_sync::MujocoSyncData,
 };
 
 #[derive(Component, Reflect, Debug)]
 #[reflect(Component)]
-#[require(MujocoItemName<MjsBody> = Required, Transform, Visibility)]
+#[require(Transform, Visibility)]
 #[component(immutable)]
 pub struct MujocoBody;
 
@@ -24,12 +24,12 @@ impl MujocoBody {
 
     fn extract_body(
         e: On<MujocoSyncData<MjsBody>>,
-        body: Query<(&MujocoItemId<MjsBody>, &MujocoItemOf)>,
+        body: Query<(&MujocoItemId, &MujocoItemOf)>,
         simulation: Query<&MujocoSimulationData>,
         mut commands: Commands,
     ) -> Result {
         let (id, &MujocoItemOf(sim_entity)) = body.get(e.entity())?;
-        let id = **id;
+        let id = id.id();
 
         let data = simulation.get(sim_entity)?;
 

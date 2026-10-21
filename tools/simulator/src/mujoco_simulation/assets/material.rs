@@ -10,6 +10,7 @@ use crate::mujoco_simulation::{
 
 /// See: https://mujoco.readthedocs.io/en/stable/APIreference/APItypes.html#mjsmaterial
 #[derive(Component, Reflect)]
+#[reflect(Component)]
 #[component(immutable)]
 pub struct MujocoMaterialAsset {
     textures: Vec<String>, // TODO: Implement
@@ -42,12 +43,12 @@ impl MujocoMaterialAsset {
 
     fn extract_material(
         e: On<MujocoSyncData<MjsMaterial>>,
-        materials: Query<(&MujocoItemId<MjsMaterial>, &MujocoItemOf)>,
+        materials: Query<(&MujocoItemId, &MujocoItemOf)>,
         simulation: Query<&MujocoSimulationData>,
         mut commands: Commands,
     ) -> Result {
         let (id, &MujocoItemOf(sim_entity)) = materials.get(e.entity())?;
-        let id = **id;
+        let id = id.id();
         let data = simulation.get(sim_entity)?;
         let model = data.model();
 
@@ -97,22 +98,7 @@ impl MujocoMaterialAsset {
     ///
     /// (AI Slop)
     fn apply_bevy_approximation(&self, m: &mut StandardMaterial) {
-        let [r, g, b, a] = self.rgba.to_f32_array();
-
-        m.base_color = self.rgba.into();
-        m.alpha_mode = if a < 1.0 {
-            AlphaMode::Blend
-        } else {
-            AlphaMode::Opaque
-        };
-
-        m.emissive = LinearRgba::from_f32_array([
-            r * self.emission,
-            g * self.emission,
-            b * self.emission,
-            1.0,
-        ]);
-        m.emissive_exposure_weight = 0.0;
+        self.apply_bevy_rgba(m, self.rgba);
 
         m.specular_transmission = 0.0;
         m.anisotropy_strength = 0.0;
@@ -129,5 +115,23 @@ impl MujocoMaterialAsset {
             let exponent = 128.0 * self.shininess.clamp(0.0, 1.0);
             (2.0 / (exponent + 2.0)).powf(0.25).clamp(0.089, 1.0)
         };
+    }
+
+    /// Apply the effective color while retaining this material's emission scalar.
+    pub(in crate::mujoco_simulation) fn apply_bevy_rgba(
+        &self,
+        material: &mut StandardMaterial,
+        rgba: LinearRgba,
+    ) {
+        let [r, g, b, a] = rgba.to_f32_array();
+        material.base_color = rgba.into();
+        material.alpha_mode = if a < 1.0 {
+            AlphaMode::Blend
+        } else {
+            AlphaMode::Opaque
+        };
+        material.emissive =
+            LinearRgba::new(r * self.emission, g * self.emission, b * self.emission, 1.0);
+        material.emissive_exposure_weight = 0.0;
     }
 }

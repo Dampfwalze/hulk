@@ -1,33 +1,17 @@
-use std::{any::TypeId, fmt};
-
 use bevy::{
-    ecs::{lifecycle::HookContext, world::DeferredWorld},
-    platform::collections::HashMap,
+    ecs::{component::ComponentIdFor, lifecycle::HookContext, world::DeferredWorld},
+    platform::collections::{Equivalent, HashMap},
     prelude::*,
 };
-use mujoco_rs::wrappers::mj_editing::{MjsBody, MjsGeom, MjsMaterial, MjsMesh, SpecObject};
 
 pub(super) fn plugin(app: &mut App) {
     app.register_type::<MujocoItems>()
         .register_type::<MujocoItemOf>()
         .register_type::<MujocoItemIndex>()
-        .add_plugins((
-            scope_plugin::<MjsMesh>,
-            scope_plugin::<MjsMaterial>,
-            scope_plugin::<MjsBody>,
-            scope_plugin::<MjsGeom>,
-        ));
-
-    fn scope_plugin<Scope: SpecObject + 'static>(app: &mut App) {
-        app.world_mut()
-            .register_component_hooks::<MujocoItemName<Scope>>()
-            .on_insert(MujocoItemName::<Scope>::on_inserted)
-            .on_discard(MujocoItemName::<Scope>::on_discarded);
-        app.world_mut()
-            .register_component_hooks::<MujocoItemId<Scope>>()
-            .on_insert(MujocoItemId::<Scope>::on_inserted)
-            .on_discard(MujocoItemId::<Scope>::on_discarded);
-    }
+        .register_type::<MujocoItemName>()
+        .register_type::<MujocoItemId>()
+        .add_observer(MujocoItemOf::on_inserted)
+        .add_observer(MujocoItemOf::on_discarded);
 }
 
 /// All entities that are part of a single Mujoco simulation instance.
@@ -36,88 +20,77 @@ pub(super) fn plugin(app: &mut App) {
 #[relationship_target(relationship = MujocoItemOf, linked_spawn)]
 pub struct MujocoItems(Vec<Entity>);
 
+/// The simulation that owns an item's identities.
 #[derive(Component, Reflect, Deref, Clone, PartialEq, Eq, Debug)]
 #[reflect(Component)]
 #[relationship(relationship_target = MujocoItems)]
 pub struct MujocoItemOf(pub Entity);
 
-#[derive(Component, Reflect, Debug, Deref, DerefMut, Clone, PartialEq, Eq, Hash)]
+#[derive(Component, Reflect, Debug, Clone, PartialEq, Eq, Hash)]
 #[require(MujocoItemOf = Required)]
-#[component(immutable)]
 #[reflect(Component)]
-pub struct MujocoItemName<Scope: SpecObject>(
-    #[deref] String,
-    #[reflect(ignore)] std::marker::PhantomData<fn() -> Scope>,
-);
+#[component(immutable, on_insert = MujocoItemName::on_inserted, on_discard = MujocoItemName::on_discarded)]
+pub struct MujocoItemName(pub super::MujocoItemType, pub String);
 
-#[derive(Component, Reflect, Debug, Deref, DerefMut, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[require(MujocoItemOf = Required)]
-#[component(immutable)]
+#[component(immutable, on_insert = MujocoItemId::on_inserted, on_discard = MujocoItemId::on_discarded)]
 #[reflect(Component)]
-pub struct MujocoItemId<Scope: SpecObject>(
-    #[deref] usize,
-    #[reflect(ignore)] std::marker::PhantomData<fn() -> Scope>,
-);
+pub struct MujocoItemId(pub super::MujocoItemType, pub usize);
 
-impl<Scope: SpecObject> MujocoItemName<Scope> {
-    pub fn new(name: String) -> Self {
-        Self(name, std::marker::PhantomData)
+impl MujocoItemName {
+    pub fn new<Scope: super::MujocoItem + 'static>(name: impl Into<String>) -> Self {
+        Self(Scope::ITEM_TYPE, name.into())
+    }
+
+    pub fn scope(&self) -> super::MujocoItemType {
+        self.0
+    }
+
+    pub fn name(&self) -> &str {
+        &self.1
     }
 }
 
-impl<Scope: SpecObject> MujocoItemId<Scope> {
-    pub fn new(id: usize) -> Self {
-        Self(id, std::marker::PhantomData)
+impl MujocoItemId {
+    pub fn new<Scope: super::MujocoItem + 'static>(id: usize) -> Self {
+        Self(Scope::ITEM_TYPE, id)
+    }
+
+    pub fn scope(&self) -> super::MujocoItemType {
+        self.0
+    }
+
+    pub fn id(&self) -> usize {
+        self.1
     }
 }
 
-impl<Scope: SpecObject> fmt::Debug for MujocoItemName<Scope> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("MujocoItemName")
-            .field(&ShortName::of::<Scope>())
-            .field(&self.0)
-            .finish()
+impl Equivalent<MujocoItemName> for (super::MujocoItemType, &str) {
+    fn equivalent(&self, other: &MujocoItemName) -> bool {
+        self.0 == other.0 && self.1 == other.1
     }
 }
 
-impl<Scope: SpecObject> fmt::Debug for MujocoItemId<Scope> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("MujocoItemId")
-            .field(&ShortName::of::<Scope>())
-            .field(&self.0)
-            .finish()
+impl Equivalent<MujocoItemId> for (super::MujocoItemType, usize) {
+    fn equivalent(&self, other: &MujocoItemId) -> bool {
+        self.0 == other.0 && self.1 == other.1
     }
 }
 
 #[derive(Component, Reflect, Debug, Default)]
 pub struct MujocoItemIndex {
-    by_name: HashMap<(TypeId, String), Entity>,
-    by_id: HashMap<(TypeId, usize), Entity>,
+    by_name: HashMap<MujocoItemName, Entity>,
+    by_id: HashMap<MujocoItemId, Entity>,
 }
 
 impl MujocoItemIndex {
-    fn remove_name<Scope: SpecObject + 'static>(&mut self, name: &str, entity: Entity) {
-        let key = (TypeId::of::<Scope>(), name.to_owned());
-        if self.by_name.get(&key) == Some(&entity) {
-            self.by_name.remove(&key);
-        }
+    pub fn get_by_name<Scope: super::MujocoItem + 'static>(&self, name: &str) -> Option<Entity> {
+        self.by_name.get(&(Scope::ITEM_TYPE, name)).copied()
     }
 
-    fn remove_id<Scope: SpecObject + 'static>(&mut self, id: usize, entity: Entity) {
-        let key = (TypeId::of::<Scope>(), id);
-        if self.by_id.get(&key) == Some(&entity) {
-            self.by_id.remove(&key);
-        }
-    }
-
-    pub fn get_by_name<Scope: SpecObject + 'static>(&self, name: &str) -> Option<Entity> {
-        self.by_name
-            .get(&(TypeId::of::<Scope>(), name.to_owned()))
-            .copied()
-    }
-
-    pub fn get_by_id<Scope: SpecObject + 'static>(&self, id: usize) -> Option<Entity> {
-        self.by_id.get(&(TypeId::of::<Scope>(), id)).copied()
+    pub fn get_by_id<Scope: super::MujocoItem + 'static>(&self, id: usize) -> Option<Entity> {
+        self.by_id.get(&(Scope::ITEM_TYPE, id)).copied()
     }
 
     pub fn iter_entities(&self) -> impl Iterator<Item = Entity> + '_ {
@@ -125,126 +98,104 @@ impl MujocoItemIndex {
     }
 }
 
-// impl MujocoItemIndex {
-//     #[allow(clippy::type_complexity)]
-//     fn on_index_inserted(
-//         e: On<Insert, MujocoItemIndex>,
-//         mut index: Query<&mut MujocoItemIndex>,
-//         meshes: Query<(
-//             Entity,
-//             &MujocoItemName<MjsMesh>,
-//             Option<&MujocoItemId<MjsMesh>>,
-//         )>,
-//         bodies: Query<(
-//             Entity,
-//             &MujocoItemName<MjsBody>,
-//             Option<&MujocoItemId<MjsBody>>,
-//         )>,
-//         geoms: Query<(
-//             Entity,
-//             &MujocoItemName<MjsGeom>,
-//             Option<&MujocoItemId<MjsGeom>>,
-//         )>,
-//     ) -> Result {
-//         let mut index = index.get_mut(e.entity)?;
+impl MujocoItemOf {
+    fn on_inserted(
+        e: On<Insert<Self>>,
+        items: Query<(
+            &MujocoItemOf,
+            Option<&MujocoItemName>,
+            Option<&MujocoItemId>,
+        )>,
+        mut indexes: Query<&mut MujocoItemIndex>,
+        owner_component: ComponentIdFor<Self>,
+        name_component: ComponentIdFor<MujocoItemName>,
+        id_component: ComponentIdFor<MujocoItemId>,
+    ) {
+        let trigger = e.trigger();
 
-//         fn insert_index<T: SpecObject + 'static>(
-//             index: &mut MujocoItemIndex,
-//             query: &Query<(Entity, &MujocoItemName<T>, Option<&MujocoItemId<T>>)>,
-//         ) {
-//             for (entity, name, id) in query.iter() {
-//                 index
-//                     .by_name
-//                     .insert((TypeId::of::<T>(), name.0.clone()), entity);
-//                 if let Some(id) = id {
-//                     index.by_id.insert((TypeId::of::<T>(), id.0), entity);
-//                 }
-//             }
-//         }
+        // Initial ownership insertion is covered by the identity insertion hooks.
+        if !trigger
+            .old_archetype
+            .is_some_and(|archetype| archetype.contains(*owner_component))
+        {
+            return;
+        }
 
-//         insert_index::<MjsMesh>(&mut index, &meshes);
-//         insert_index::<MjsBody>(&mut index, &bodies);
-//         insert_index::<MjsGeom>(&mut index, &geoms);
+        let (owner, name, id) = items.get(e.entity).unwrap();
 
-//         Ok(())
-//     }
-// }
+        // Identities inserted/replaced in this operation have already indexed themselves.
+        let name = name.filter(|_| !trigger.components.contains(&*name_component));
+        let id = id.filter(|_| !trigger.components.contains(&*id_component));
+        if name.is_none() && id.is_none() {
+            return;
+        }
 
-impl<Scope: SpecObject + 'static> MujocoItemName<Scope> {
-    fn on_inserted(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
-        let (name, item) = {
-            let (name, item) = world
-                .entity(entity)
-                .get_components::<(&Self, &MujocoItemOf)>()
-                .expect("Invariant violated: MujocoItemName entity should have MujocoItemOf");
-
-            (name.0.clone(), item.0)
-        };
-
-        let mut e = world.entity_mut(item);
-        let mut index = e
-            .get_components_mut::<&mut MujocoItemIndex>()
+        let mut index = indexes
+            .get_mut(owner.0)
             .expect("MujocoItemOf entity should have MujocoItemIndex");
 
-        index.by_name.insert((TypeId::of::<Scope>(), name), entity);
-    }
-
-    fn on_discarded(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
-        let (name, item) = {
-            let (name, item) = world
-                .entity(entity)
-                .get_components::<(&Self, &MujocoItemOf)>()
-                .expect("Invariant violated: MujocoItemName entity should have MujocoItemOf");
-
-            (name.0.clone(), item.0)
-        };
-
-        // Linked despawn can remove the target index before this item's hooks run.
-        if let Some(mut index) = world.get_mut::<MujocoItemIndex>(item) {
-            index.remove_name::<Scope>(&name, entity);
+        if let Some(name) = name {
+            index.by_name.insert(name.clone(), e.entity);
+        }
+        if let Some(id) = id {
+            index.by_id.insert(*id, e.entity);
         }
     }
 
-    // fn on_inserted(
-    //     e: On<Insert, MujocoItemName<Scope>>,
-    //     name: Query<(&MujocoItemName<Scope>, &MujocoItemOf)>,
-    //     mut index: Query<&mut MujocoItemIndex>,
-    // ) -> Result {
-    //     let (name, item) = name.get(e.entity)?;
-    //     let mut index = index.get_mut(item.0)?;
+    fn on_discarded(
+        e: On<Discard<Self>>,
+        items: Query<(
+            &MujocoItemOf,
+            Option<&MujocoItemName>,
+            Option<&MujocoItemId>,
+        )>,
+        mut indexes: Query<&mut MujocoItemIndex>,
+        owner_component: ComponentIdFor<Self>,
+        name_component: ComponentIdFor<MujocoItemName>,
+        id_component: ComponentIdFor<MujocoItemId>,
+    ) {
+        let trigger = e.trigger();
 
-    //     index
-    //         .by_name
-    //         .insert((TypeId::of::<Scope>(), name.0.clone()), e.entity);
+        // On removal/despawn the identity discard hooks perform cleanup.
+        if !trigger
+            .new_archetype
+            .is_some_and(|archetype| archetype.contains(*owner_component))
+        {
+            return;
+        }
 
-    //     Ok(())
-    // }
+        let (owner, name, id) = items.get(e.entity).unwrap();
 
-    // fn on_removed(
-    //     e: On<Remove, MujocoItemName<Scope>>,
-    //     name: Query<(&MujocoItemName<Scope>, &MujocoItemOf)>,
-    //     mut index: Query<&mut MujocoItemIndex>,
-    // ) -> Result {
-    //     let (name, item) = name.get(e.entity)?;
-    //     let mut index = index.get_mut(item.0)?;
+        // Identity discard hooks will clean up identities replaced in this operation.
+        let name = name.filter(|_| !trigger.components.contains(&*name_component));
+        let id = id.filter(|_| !trigger.components.contains(&*id_component));
+        if name.is_none() && id.is_none() {
+            return;
+        }
 
-    //     index
-    //         .by_name
-    //         .remove(&(TypeId::of::<Scope>(), name.0.clone()));
+        // The owner/index may already be gone when linked items are despawned.
+        let Ok(mut index) = indexes.get_mut(owner.0) else {
+            return;
+        };
 
-    //     Ok(())
-    // }
+        if let Some(name) = name {
+            index.by_name.remove(name);
+        }
+        if let Some(id) = id {
+            index.by_id.remove(id);
+        }
+    }
 }
 
-impl<Scope: SpecObject + 'static> MujocoItemId<Scope> {
+impl MujocoItemName {
     fn on_inserted(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
-        let (id, item) = {
-            let (id, item) = world
+        let (name, item) = {
+            let (name, item) = world
                 .entity(entity)
                 .get_components::<(&Self, &MujocoItemOf)>()
-                .expect("Invariant violated: MujocoItemId entity should have MujocoItemOf");
+                .expect("Invariant violated: MujocoItemName entity should have MujocoItemOf");
 
-            (id.0, item.0)
+            (name.clone(), item.0)
         };
 
         let mut e = world.entity_mut(item);
@@ -252,7 +203,43 @@ impl<Scope: SpecObject + 'static> MujocoItemId<Scope> {
             .get_components_mut::<&mut MujocoItemIndex>()
             .expect("MujocoItemOf entity should have MujocoItemIndex");
 
-        index.by_id.insert((TypeId::of::<Scope>(), id), entity);
+        index.by_name.insert(name, entity);
+    }
+
+    fn on_discarded(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+        let (name, item) = {
+            let (name, item) = world
+                .entity(entity)
+                .get_components::<(&Self, &MujocoItemOf)>()
+                .expect("Invariant violated: MujocoItemName entity should have MujocoItemOf");
+
+            (name.clone(), item.0)
+        };
+
+        // Linked despawn can remove the target index before this item's hooks run.
+        if let Some(mut index) = world.get_mut::<MujocoItemIndex>(item) {
+            index.by_name.remove(&name);
+        }
+    }
+}
+
+impl MujocoItemId {
+    fn on_inserted(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+        let (id, item) = {
+            let (id, item) = world
+                .entity(entity)
+                .get_components::<(&Self, &MujocoItemOf)>()
+                .expect("Invariant violated: MujocoItemId entity should have MujocoItemOf");
+
+            (*id, item.0)
+        };
+
+        let mut e = world.entity_mut(item);
+        let mut index = e
+            .get_components_mut::<&mut MujocoItemIndex>()
+            .expect("MujocoItemOf entity should have MujocoItemIndex");
+
+        index.by_id.insert(id, entity);
     }
 
     fn on_discarded(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
@@ -262,40 +249,14 @@ impl<Scope: SpecObject + 'static> MujocoItemId<Scope> {
                 .get_components::<(&Self, &MujocoItemOf)>()
                 .expect("Invariant violated: MujocoItemId entity should have MujocoItemOf");
 
-            (id.0, item.0)
+            (*id, item.0)
         };
 
         // Linked despawn can remove the target index before this item's hooks run.
         if let Some(mut index) = world.get_mut::<MujocoItemIndex>(item) {
-            index.remove_id::<Scope>(id, entity);
+            index.by_id.remove(&id);
         }
     }
-
-    // fn on_inserted(
-    //     e: On<Insert, MujocoItemId<Scope>>,
-    //     id: Query<(&MujocoItemId<Scope>, &MujocoItemOf)>,
-    //     mut index: Query<&mut MujocoItemIndex>,
-    // ) -> Result {
-    //     let (id, item) = id.get(e.entity)?;
-    //     let mut index = index.get_mut(item.0)?;
-
-    //     index.by_id.insert((TypeId::of::<Scope>(), id.0), e.entity);
-
-    //     Ok(())
-    // }
-
-    // fn on_removed(
-    //     e: On<Remove, MujocoItemId<Scope>>,
-    //     id: Query<(&MujocoItemId<Scope>, &MujocoItemOf)>,
-    //     mut index: Query<&mut MujocoItemIndex>,
-    // ) -> Result {
-    //     let (id, item) = id.get(e.entity)?;
-    //     let mut index = index.get_mut(item.0)?;
-
-    //     index.by_id.remove(&(TypeId::of::<Scope>(), id.0));
-
-    //     Ok(())
-    // }
 }
 
 /// Panics if the required component is missing.

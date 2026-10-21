@@ -26,3 +26,30 @@ pub fn plugin(app: &mut App) {
         world_items::plugin,
     ));
 }
+
+pub trait MujocoItem {
+    const ITEM_TYPE: MujocoItemType;
+}
+
+macro_rules! impl_mj_item {
+    ($($item_type:ident => $type:ident),+ $(,)?) => {
+        #[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum MujocoItemType {
+            $($item_type,)+
+        }
+
+        $(
+        impl $crate::mujoco_simulation::MujocoItem for ::mujoco_rs::wrappers::mj_editing::$type {
+            const ITEM_TYPE: $crate::mujoco_simulation::MujocoItemType =
+                $crate::mujoco_simulation::MujocoItemType::$item_type;
+        }
+        )+
+    };
+}
+
+impl_mj_item!(
+    Body => MjsBody,
+    Geom => MjsGeom,
+    Mesh => MjsMesh,
+    Material => MjsMaterial,
+);
