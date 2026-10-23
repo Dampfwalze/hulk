@@ -219,6 +219,7 @@ nalgebra = { version = "0.34.2", features = [
 ] }
 ndarray = { version = "0.16.1", features = ["serde"] }
 ndarray-conv = "0.4.1"
+notify = "8"
 nucleo-matcher = "0.3.1"
 num-traits = "0.2"
 obstacle_filter = { path = "crates/nodes/obstacle_filter" }
@@ -302,6 +303,7 @@ types = { path = "crates/types" }
 uuid = { version = "1.12.1", features = ["v4"] }
 visual_kick_ball_selector = { path = "crates/nodes/visual_kick_ball_selector" }
 voronoi = { path = "crates/voronoi" }
+walkdir = "2"
 wgpu = "30.0.1"
 whistle_detection = { path = "crates/nodes/whistle_detection" }
 whistle_filter = { path = "crates/nodes/whistle_filter" }
