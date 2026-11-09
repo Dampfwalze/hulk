@@ -175,19 +175,29 @@ fn reconcile_hierarchy(
 
     let mut entities_to_retain = BTreeSet::new();
     let mut sync_queue = CommandQueue::default();
-    let mut sync_commands = commands.rebound_to(&mut sync_queue);
+    let sync_commands = commands.rebound_to(&mut sync_queue);
 
-    #[allow(clippy::too_many_arguments)]
+    struct SyncContext<'a> {
+        sim: Entity,
+        index: &'a MujocoItemIndex,
+        named_items: Query<'a, 'a, (), With<MujocoItemName>>,
+        commands: Commands<'a, 'a>,
+        sync_commands: Commands<'a, 'a>,
+        entities_to_retain: &'a mut BTreeSet<Entity>,
+    }
+
     fn sync_item<Scope: super::MujocoItem + 'static>(
         id: usize,
         name: Option<&str>,
         parent: Entity,
-        sim: Entity,
-        index: &MujocoItemIndex,
-        named_items: &Query<(), With<MujocoItemName>>,
-        commands: &mut Commands,
-        sync_commands: &mut Commands,
-        retained: &mut BTreeSet<Entity>,
+        SyncContext {
+            sim,
+            index,
+            named_items,
+            commands,
+            sync_commands,
+            entities_to_retain,
+        }: &mut SyncContext<'_>,
     ) -> Entity {
         let name = name.filter(|name| !name.is_empty());
 
@@ -201,7 +211,7 @@ fn reconcile_hierarchy(
         let mut entity = if let Some(existing) = existing {
             commands.entity(existing)
         } else {
-            let mut entity = commands.spawn(MujocoItemOf(sim));
+            let mut entity = commands.spawn(MujocoItemOf(*sim));
             if let Some(name) = name {
                 entity.insert(MujocoItemName::new::<Scope>(name));
             }
@@ -218,24 +228,28 @@ fn reconcile_hierarchy(
             )),
         ));
 
-        retained.insert(entity.id());
+        entities_to_retain.insert(entity.id());
 
         sync_commands.trigger(MujocoSyncData::<Scope>::new(entity.id()));
 
         entity.id()
     }
 
+    let mut ctx = SyncContext {
+        sim: e.entity(),
+        index,
+        named_items,
+        commands: commands.reborrow(),
+        sync_commands,
+        entities_to_retain: &mut entities_to_retain,
+    };
+
     for id in 0..model.nmesh() as usize {
         sync_item::<MujocoMeshAsset>(
             id,
             model.id_to_name(MjtObj::mjOBJ_MESH, id),
             e.entity(),
-            e.entity(),
-            index,
-            &named_items,
-            &mut commands,
-            &mut sync_commands,
-            &mut entities_to_retain,
+            &mut ctx,
         );
     }
 
@@ -244,12 +258,7 @@ fn reconcile_hierarchy(
             id,
             model.id_to_name(MjtObj::mjOBJ_MATERIAL, id),
             e.entity(),
-            e.entity(),
-            index,
-            &named_items,
-            &mut commands,
-            &mut sync_commands,
-            &mut entities_to_retain,
+            &mut ctx,
         );
     }
 
@@ -265,12 +274,7 @@ fn reconcile_hierarchy(
             id,
             model.id_to_name(MjtObj::mjOBJ_BODY, id),
             parent,
-            e.entity(),
-            index,
-            &named_items,
-            &mut commands,
-            &mut sync_commands,
-            &mut entities_to_retain,
+            &mut ctx,
         ));
     }
 
@@ -279,12 +283,7 @@ fn reconcile_hierarchy(
             id,
             model.id_to_name(MjtObj::mjOBJ_GEOM, id),
             bodies[model.geom_bodyid()[id] as usize],
-            e.entity(),
-            index,
-            &named_items,
-            &mut commands,
-            &mut sync_commands,
-            &mut entities_to_retain,
+            &mut ctx,
         );
     }
 
@@ -293,15 +292,11 @@ fn reconcile_hierarchy(
             id,
             model.id_to_name(MjtObj::mjOBJ_SITE, id),
             bodies[model.site_bodyid()[id] as usize],
-            e.entity(),
-            index,
-            &named_items,
-            &mut commands,
-            &mut sync_commands,
-            &mut entities_to_retain,
+            &mut ctx,
         );
     }
 
+    // Cleanup leftover entities
     for entity in items.into_iter().flat_map(MujocoItems::iter) {
         if !entities_to_retain.contains(&entity) {
             commands.entity(entity).try_despawn();
