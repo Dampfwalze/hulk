@@ -60,6 +60,7 @@ macro_rules! impl_mj_item {
 impl_mj_item!(
     Body => world_items::body::MujocoBody,
     Geom => world_items::geom::MujocoGeom: group,
+    Site => world_items::site::MujocoSite: group,
     Mesh => assets::mesh::MujocoMeshAsset,
     Material => assets::material::MujocoMaterialAsset,
 );

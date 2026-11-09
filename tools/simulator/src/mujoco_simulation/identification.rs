@@ -180,10 +180,14 @@ impl MujocoItemOf {
             return;
         };
 
-        if let Some(name) = name {
+        if let Some(name) = name
+            && index.by_name.get(name) == Some(&e.entity)
+        {
             index.by_name.remove(name);
         }
-        if let Some(id) = id {
+        if let Some(id) = id
+            && index.by_id.get(id) == Some(&e.entity)
+        {
             index.by_id.remove(id);
         }
     }
@@ -219,7 +223,10 @@ impl MujocoItemName {
         };
 
         // Linked despawn can remove the target index before this item's hooks run.
-        if let Some(mut index) = world.get_mut::<MujocoItemIndex>(item) {
+        // Another retained item may already own this numeric slot after reordering.
+        if let Some(mut index) = world.get_mut::<MujocoItemIndex>(item)
+            && index.by_name.get(&name) == Some(&entity)
+        {
             index.by_name.remove(&name);
         }
     }
@@ -255,7 +262,10 @@ impl MujocoItemId {
         };
 
         // Linked despawn can remove the target index before this item's hooks run.
-        if let Some(mut index) = world.get_mut::<MujocoItemIndex>(item) {
+        // Another retained item may already own this numeric slot after reordering.
+        if let Some(mut index) = world.get_mut::<MujocoItemIndex>(item)
+            && index.by_id.get(&id) == Some(&entity)
+        {
             index.by_id.remove(&id);
         }
     }

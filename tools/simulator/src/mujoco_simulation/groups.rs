@@ -2,10 +2,11 @@ use std::marker::PhantomData;
 
 use bevy::prelude::*;
 
-use crate::mujoco_simulation::world_items::geom::MujocoGeom;
+use crate::mujoco_simulation::world_items::{geom::MujocoGeom, site::MujocoSite};
 
 pub(super) fn plugin(app: &mut App) {
-    app.register_type::<MujocoGroup<MujocoGeom>>();
+    app.register_type::<MujocoGroup<MujocoGeom>>()
+        .register_type::<MujocoGroup<MujocoSite>>();
 }
 
 /// A category-specific MuJoCo group tag, independent of the viewer's visibility

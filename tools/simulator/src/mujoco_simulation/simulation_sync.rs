@@ -11,7 +11,7 @@ use mujoco_rs::prelude::*;
 use crate::mujoco_simulation::{
     assets::{material::MujocoMaterialAsset, mesh::MujocoMeshAsset},
     identification::{MujocoItemId, MujocoItemIndex, MujocoItemName, MujocoItemOf, MujocoItems},
-    world_items::{body::MujocoBody, geom::MujocoGeom},
+    world_items::{body::MujocoBody, geom::MujocoGeom, site::MujocoSite},
 };
 
 use super::{
@@ -279,6 +279,20 @@ fn reconcile_hierarchy(
             id,
             model.id_to_name(MjtObj::mjOBJ_GEOM, id),
             bodies[model.geom_bodyid()[id] as usize],
+            e.entity(),
+            index,
+            &named_items,
+            &mut commands,
+            &mut sync_commands,
+            &mut entities_to_retain,
+        );
+    }
+
+    for id in 0..model.nsite() as usize {
+        sync_item::<MujocoSite>(
+            id,
+            model.id_to_name(MjtObj::mjOBJ_SITE, id),
+            bodies[model.site_bodyid()[id] as usize],
             e.entity(),
             index,
             &named_items,
