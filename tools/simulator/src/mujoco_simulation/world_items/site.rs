@@ -1,9 +1,9 @@
 use bevy::prelude::*;
-use mujoco_rs::wrappers::MjtGeom;
+use mujoco_rs::wrappers::MjtGeomBase;
 
 use crate::mujoco_simulation::{
     MujocoSimulationData,
-    assets::material::MujocoMaterialAsset,
+    assets::{material::MujocoMaterialAsset, mesh::MujocoMeshAsset},
     conversion::MujocoToBevy,
     groups::MujocoGroup,
     identification::{MujocoItemId, MujocoItemIndex, MujocoItemOf},
@@ -12,10 +12,10 @@ use crate::mujoco_simulation::{
 
 use super::visual_items::{self, VisualMesh};
 
-/// Sites support only marker primitives, not meshes, planes, heightfields or
-/// SDFs.
+/// Sites support marker primitives and meshes, but not planes, heightfields or SDFs.
 #[derive(Reflect, Debug, Clone, Copy, PartialEq)]
 pub enum MujocoSiteType {
+    Mesh(Entity),
     Sphere {
         radius: f32,
     },
@@ -86,17 +86,26 @@ impl MujocoSite {
         commands.entity(e.entity()).insert((
             Self {
                 type_: match model.site_type()[id] {
-                    MjtGeom::mjGEOM_SPHERE => MujocoSiteType::Sphere { radius: size.x },
-                    MjtGeom::mjGEOM_CAPSULE => MujocoSiteType::Capsule {
+                    MjtGeomBase::mjGEOM_MESH => {
+                        let dataid = usize::try_from(model.site_dataid()[id])
+                            .map_err(|_| "Mesh sites should have valid dataid")?;
+                        MujocoSiteType::Mesh(
+                            index
+                                .get_by_id::<MujocoMeshAsset>(dataid)
+                                .ok_or("No entity found for site mesh")?,
+                        )
+                    }
+                    MjtGeomBase::mjGEOM_SPHERE => MujocoSiteType::Sphere { radius: size.x },
+                    MjtGeomBase::mjGEOM_CAPSULE => MujocoSiteType::Capsule {
                         radius: size.x,
                         half_length: size.y,
                     },
-                    MjtGeom::mjGEOM_ELLIPSOID => MujocoSiteType::Ellipsoid { radii: size },
-                    MjtGeom::mjGEOM_CYLINDER => MujocoSiteType::Cylinder {
+                    MjtGeomBase::mjGEOM_ELLIPSOID => MujocoSiteType::Ellipsoid { radii: size },
+                    MjtGeomBase::mjGEOM_CYLINDER => MujocoSiteType::Cylinder {
                         radius: size.x,
                         half_length: size.y,
                     },
-                    MjtGeom::mjGEOM_BOX => MujocoSiteType::Box { half_extents: size },
+                    MjtGeomBase::mjGEOM_BOX => MujocoSiteType::Box { half_extents: size },
                     _ => return Err("Site has unsupported marker type".into()),
                 },
                 material,
@@ -133,6 +142,7 @@ impl visual_items::MeshRecipe for MujocoSiteType {
     fn mesh(&self) -> Option<VisualMesh> {
         let z_up = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
         Some(VisualMesh::Mesh(match *self {
+            MujocoSiteType::Mesh(source) => return Some(VisualMesh::Entity(source)),
             MujocoSiteType::Sphere { radius } => Sphere::new(radius).mesh().uv(32, 18),
             MujocoSiteType::Capsule {
                 radius,

@@ -247,7 +247,7 @@ fn reconcile_hierarchy(
     for id in 0..model.nmesh() as usize {
         sync_item::<MujocoMeshAsset>(
             id,
-            model.id_to_name(MjtObj::mjOBJ_MESH, id),
+            model.id_to_name(MjtObjBase::mjOBJ_MESH, id),
             e.entity(),
             &mut ctx,
         );
@@ -256,7 +256,7 @@ fn reconcile_hierarchy(
     for id in 0..model.nmat() as usize {
         sync_item::<MujocoMaterialAsset>(
             id,
-            model.id_to_name(MjtObj::mjOBJ_MATERIAL, id),
+            model.id_to_name(MjtObjBase::mjOBJ_MATERIAL, id),
             e.entity(),
             &mut ctx,
         );
@@ -272,7 +272,7 @@ fn reconcile_hierarchy(
         };
         bodies.push(sync_item::<MujocoBody>(
             id,
-            model.id_to_name(MjtObj::mjOBJ_BODY, id),
+            model.id_to_name(MjtObjBase::mjOBJ_BODY, id),
             parent,
             &mut ctx,
         ));
@@ -281,7 +281,7 @@ fn reconcile_hierarchy(
     for id in 0..model.ngeom() as usize {
         sync_item::<MujocoGeom>(
             id,
-            model.id_to_name(MjtObj::mjOBJ_GEOM, id),
+            model.id_to_name(MjtObjBase::mjOBJ_GEOM, id),
             bodies[model.geom_bodyid()[id] as usize],
             &mut ctx,
         );
@@ -290,7 +290,7 @@ fn reconcile_hierarchy(
     for id in 0..model.nsite() as usize {
         sync_item::<MujocoSite>(
             id,
-            model.id_to_name(MjtObj::mjOBJ_SITE, id),
+            model.id_to_name(MjtObjBase::mjOBJ_SITE, id),
             bodies[model.site_bodyid()[id] as usize],
             &mut ctx,
         );

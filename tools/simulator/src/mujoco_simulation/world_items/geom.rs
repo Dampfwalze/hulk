@@ -1,5 +1,5 @@
 use bevy::{mesh::PlaneMeshBuilder, prelude::*};
-use mujoco_rs::wrappers::MjtGeom;
+use mujoco_rs::wrappers::MjtGeomBase;
 
 use crate::mujoco_simulation::{
     MujocoSimulationData,
@@ -101,11 +101,11 @@ impl MujocoGeom {
         commands.entity(e.entity()).insert((
             Self {
                 type_: match m.geom_type()[id] {
-                    MjtGeom::mjGEOM_PLANE => MujocoGeomType::Plane {
+                    MjtGeomBase::mjGEOM_PLANE => MujocoGeomType::Plane {
                         half_extents: size.truncate(),
                         grid_spacing: size.z,
                     },
-                    MjtGeom::mjGEOM_HFIELD => {
+                    MjtGeomBase::mjGEOM_HFIELD => {
                         warn!("TODO: Implement heightfield entity lookup");
                         MujocoGeomType::HeightField(Entity::PLACEHOLDER)
                     }
@@ -121,18 +121,18 @@ impl MujocoGeom {
                     //         return Err("mjGEOM_HFIELD should have valid dataid".into());
                     //     },
                     // ),
-                    MjtGeom::mjGEOM_SPHERE => MujocoGeomType::Sphere { radius: size.x },
-                    MjtGeom::mjGEOM_CAPSULE => MujocoGeomType::Capsule {
+                    MjtGeomBase::mjGEOM_SPHERE => MujocoGeomType::Sphere { radius: size.x },
+                    MjtGeomBase::mjGEOM_CAPSULE => MujocoGeomType::Capsule {
                         radius: size.x,
                         half_length: size.y,
                     },
-                    MjtGeom::mjGEOM_ELLIPSOID => MujocoGeomType::Ellipsoid { radii: size },
-                    MjtGeom::mjGEOM_CYLINDER => MujocoGeomType::Cylinder {
+                    MjtGeomBase::mjGEOM_ELLIPSOID => MujocoGeomType::Ellipsoid { radii: size },
+                    MjtGeomBase::mjGEOM_CYLINDER => MujocoGeomType::Cylinder {
                         radius: size.x,
                         half_length: size.y,
                     },
-                    MjtGeom::mjGEOM_BOX => MujocoGeomType::Box { half_extents: size },
-                    geom_type @ (MjtGeom::mjGEOM_MESH | MjtGeom::mjGEOM_SDF) => {
+                    MjtGeomBase::mjGEOM_BOX => MujocoGeomType::Box { half_extents: size },
+                    geom_type @ (MjtGeomBase::mjGEOM_MESH | MjtGeomBase::mjGEOM_SDF) => {
                         let mesh = if let dataid = m.geom_dataid()[id]
                             && dataid >= 0
                         {
@@ -142,13 +142,12 @@ impl MujocoGeom {
                         } else {
                             return Err("Mesh and SDF geoms should have valid dataid".into());
                         };
-                        if geom_type == MjtGeom::mjGEOM_SDF {
+                        if geom_type == MjtGeomBase::mjGEOM_SDF {
                             MujocoGeomType::Sdf(mesh)
                         } else {
                             MujocoGeomType::Mesh(mesh)
                         }
                     }
-                    _ => return Err("Geom has unknown type".into()),
                 },
                 material,
                 rgba,
