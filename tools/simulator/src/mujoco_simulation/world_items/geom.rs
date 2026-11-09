@@ -1,18 +1,16 @@
-use bevy::prelude::*;
-use mujoco_rs::wrappers::{
-    MjtGeom,
-    mj_editing::{MjsGeom, MjsMaterial, MjsMesh},
-};
+use bevy::{mesh::PlaneMeshBuilder, prelude::*};
+use mujoco_rs::wrappers::MjtGeom;
 
 use crate::mujoco_simulation::{
     MujocoSimulationData,
-    assets::{MujocoAssetHandle, material::MujocoMaterialAsset},
+    assets::{MujocoAssetHandle, material::MujocoMaterialAsset, mesh::MujocoMeshAsset},
     conversion::MujocoToBevy,
+    groups::MujocoGroup,
     identification::{MujocoItemId, MujocoItemIndex, MujocoItemOf},
     simulation_sync::MujocoSyncData,
 };
 
-#[derive(Component, Reflect, Debug, PartialEq)]
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
 pub enum MujocoGeomType {
     Plane {
         /// Local X/Y half-extents. Zero means infinite along that axis.
@@ -43,7 +41,8 @@ pub enum MujocoGeomType {
         half_extents: Vec3,
     },
     Mesh(Entity),
-    Sdf,
+    /// The visual mesh of a signed-distance-field geom; collision data stays in MuJoCo.
+    Sdf(Entity),
 }
 
 #[derive(Component, Reflect, Debug)]
@@ -56,15 +55,25 @@ pub struct MujocoGeom {
     rgba: Option<LinearRgba>,
 }
 
+/// The last recipe and asset generated for this geom.
+#[derive(Component, Reflect, Debug)]
+#[reflect(Component)]
+struct GeneratedGeomMesh {
+    shape: MujocoGeomType,
+    asset: AssetId<Mesh>,
+}
+
 impl MujocoGeom {
     pub(super) fn plugin(app: &mut App) {
         app.register_type::<Self>()
+            .register_type::<GeneratedGeomMesh>()
             .add_observer(Self::extract_geom)
-            .add_observer(Self::build_geom_entity);
+            .add_observer(Self::build_geom_material)
+            .add_observer(Self::build_geom_mesh);
     }
 
     fn extract_geom(
-        e: On<MujocoSyncData<MjsGeom>>,
+        e: On<MujocoSyncData<MujocoGeom>>,
         geom: Query<(&MujocoItemId, &MujocoItemOf)>,
         simulation: Query<(&MujocoSimulationData, &MujocoItemIndex)>,
         mut commands: Commands,
@@ -83,7 +92,7 @@ impl MujocoGeom {
         {
             Some(
                 index
-                    .get_by_id::<MjsMaterial>(matid as usize)
+                    .get_by_id::<MujocoMaterialAsset>(matid as usize)
                     .ok_or("No entity found for material")?,
             )
         } else {
@@ -103,7 +112,10 @@ impl MujocoGeom {
                         half_extents: size.truncate(),
                         grid_spacing: size.z,
                     },
-                    MjtGeom::mjGEOM_HFIELD => todo!("Implement heightfield entity lookup"),
+                    MjtGeom::mjGEOM_HFIELD => {
+                        warn!("TODO: Implement heightfield entity lookup");
+                        MujocoGeomType::HeightField(Entity::PLACEHOLDER)
+                    }
                     // MujocoGeomType::HeightField(
                     //     if let dataid = m.geom_dataid()[id]
                     //         && dataid >= 0
@@ -127,18 +139,22 @@ impl MujocoGeom {
                         half_length: size.y,
                     },
                     MjtGeom::mjGEOM_BOX => MujocoGeomType::Box { half_extents: size },
-                    MjtGeom::mjGEOM_MESH => MujocoGeomType::Mesh(
-                        if let dataid = m.geom_dataid()[id]
+                    geom_type @ (MjtGeom::mjGEOM_MESH | MjtGeom::mjGEOM_SDF) => {
+                        let mesh = if let dataid = m.geom_dataid()[id]
                             && dataid >= 0
                         {
                             index
-                                .get_by_id::<MjsMesh>(dataid as usize)
+                                .get_by_id::<MujocoMeshAsset>(dataid as usize)
                                 .ok_or("No entity found for mesh")?
                         } else {
-                            return Err("mjGEOM_MESH should have valid dataid".into());
-                        },
-                    ),
-                    MjtGeom::mjGEOM_SDF => MujocoGeomType::Sdf,
+                            return Err("Mesh and SDF geoms should have valid dataid".into());
+                        };
+                        if geom_type == MjtGeom::mjGEOM_SDF {
+                            MujocoGeomType::Sdf(mesh)
+                        } else {
+                            MujocoGeomType::Mesh(mesh)
+                        }
+                    }
                     _ => return Err("Geom has unknown type".into()),
                 },
                 material,
@@ -149,15 +165,15 @@ impl MujocoGeom {
                 rotation: m.geom_quat()[id].to_bevy(),
                 scale: Vec3::ONE,
             },
+            MujocoGroup::<MujocoGeom>::new(m.geom_group()[id]),
         ));
 
         Ok(())
     }
 
-    fn build_geom_entity(
+    fn build_geom_material(
         e: On<Insert<MujocoGeom>>,
         query: Query<(&MujocoGeom, Option<&MeshMaterial3d<StandardMaterial>>)>,
-        mesh_assets: Query<&MujocoAssetHandle<Mesh>>,
         material_assets: Query<(&MujocoMaterialAsset, &MujocoAssetHandle<StandardMaterial>)>,
         mut m_assets: ResMut<Assets<StandardMaterial>>,
         mut commands: Commands,
@@ -165,23 +181,6 @@ impl MujocoGeom {
         let (geom, owned_material) = query.get(e.entity)?;
 
         let mut entity_commands = commands.entity(e.entity);
-
-        match &geom.type_ {
-            MujocoGeomType::Plane { .. }
-            | MujocoGeomType::Box { .. }
-            | MujocoGeomType::Sphere { .. }
-            | MujocoGeomType::Capsule { .. }
-            | MujocoGeomType::Ellipsoid { .. }
-            | MujocoGeomType::Cylinder { .. }
-            | MujocoGeomType::HeightField(_)
-            | MujocoGeomType::Sdf => {
-                warn!("TODO: Build primitive geom entity: {:?}", geom.type_);
-            }
-            MujocoGeomType::Mesh(asset_entity) => {
-                let handle = mesh_assets.get(*asset_entity)?;
-                entity_commands.insert(Mesh3d(handle.0.clone()));
-            }
-        }
 
         let effective_material = if let Some(material_entity) = geom.material {
             let (material, base_handle) = material_assets.get(material_entity)?;
@@ -216,5 +215,120 @@ impl MujocoGeom {
         }
 
         Ok(())
+    }
+
+    fn build_geom_mesh(
+        e: On<Insert<MujocoGeom>>,
+        query: Query<(&MujocoGeom, Option<&Mesh3d>, Option<&GeneratedGeomMesh>)>,
+        sources: Query<&MujocoAssetHandle<Mesh>>,
+        mut meshes: ResMut<Assets<Mesh>>,
+        mut commands: Commands,
+    ) -> Result {
+        let (geom, mesh, generated) = query.get(e.entity)?;
+        let mut entity = commands.entity(e.entity);
+
+        match geom.type_ {
+            MujocoGeomType::Mesh(source) | MujocoGeomType::Sdf(source) => {
+                match sources.get(source) {
+                    Ok(source) => {
+                        entity
+                            .remove::<GeneratedGeomMesh>()
+                            .insert(Mesh3d(source.0.clone()));
+                        return Ok(());
+                    }
+                    Err(err) => {
+                        entity.remove::<(Mesh3d, GeneratedGeomMesh)>();
+                        return Err(err.into());
+                    }
+                };
+            }
+            MujocoGeomType::HeightField(_) => {
+                entity.remove::<(Mesh3d, GeneratedGeomMesh)>();
+                warn!("TODO: Build heightfield geom entity");
+                return Ok(());
+            }
+            MujocoGeomType::Plane { half_extents, .. }
+                if half_extents.x == 0.0 || half_extents.y == 0.0 =>
+            {
+                entity.remove::<(Mesh3d, GeneratedGeomMesh)>();
+                warn!("TODO: Infinite planes need a viewer extent policy");
+                return Ok(());
+            }
+            _ => {}
+        }
+
+        // Never overwrite a shared source mesh, including a Mesh3d replaced externally.
+        let owned = generated
+            .zip(mesh)
+            .filter(|(generated, mesh)| generated.asset == mesh.0.id());
+        if owned.is_some_and(|(generated, _)| {
+            let same_geometry = match (generated.shape, geom.type_) {
+                (
+                    MujocoGeomType::Plane {
+                        half_extents: a, ..
+                    },
+                    MujocoGeomType::Plane {
+                        half_extents: b, ..
+                    },
+                ) => a == b,
+                (previous, current) => previous == current,
+            };
+            same_geometry && meshes.contains(generated.asset)
+        }) {
+            return Ok(());
+        }
+
+        let new_mesh = primitive_mesh(geom.type_);
+        let handle = if let Some((generated, mesh)) = owned {
+            // Insertion also restores an explicitly removed asset under the same live handle.
+            meshes.insert(generated.asset, new_mesh)?;
+            mesh.0.clone()
+        } else {
+            meshes.add(new_mesh)
+        };
+        entity.insert((
+            GeneratedGeomMesh {
+                shape: geom.type_,
+                asset: handle.id(),
+            },
+            Mesh3d(handle),
+        ));
+        Ok(())
+    }
+}
+
+/// Fixed tessellation: 32 sectors and 18 stacks for spheres/ellipsoids, Bevy's
+/// default capsule/cylinder resolution, and two triangles per finite plane.
+/// Dimensions and axis corrections are baked into the mesh, not the geom pose.
+fn primitive_mesh(shape: MujocoGeomType) -> Mesh {
+    let z_up = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+    match shape {
+        MujocoGeomType::Plane {
+            half_extents,
+            // MuJoCo's subdivision spacing is retained as metadata only.
+            grid_spacing: _,
+        } => PlaneMeshBuilder::new(Dir3::Z, half_extents * 2.0).build(),
+        MujocoGeomType::Box { half_extents } => Mesh::from(Cuboid::from_size(half_extents * 2.0)),
+        MujocoGeomType::Sphere { radius } => Sphere::new(radius).mesh().uv(32, 18),
+        MujocoGeomType::Ellipsoid { radii } => Sphere::new(1.0).mesh().uv(32, 18).scaled_by(radii),
+        MujocoGeomType::Capsule {
+            radius,
+            half_length,
+        } => Mesh::from(Capsule3d {
+            radius,
+            half_length,
+        })
+        .rotated_by(z_up),
+        MujocoGeomType::Cylinder {
+            radius,
+            half_length,
+        } => Cylinder::new(radius, half_length * 2.0)
+            .mesh()
+            .build()
+            .rotated_by(z_up),
+
+        MujocoGeomType::HeightField(_) | MujocoGeomType::Mesh(_) | MujocoGeomType::Sdf(_) => {
+            unreachable!("asset-backed geoms do not generate primitive meshes")
+        }
     }
 }

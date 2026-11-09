@@ -2,7 +2,7 @@ use bevy::{
     math::{DQuat, DVec3},
     prelude::*,
 };
-use mujoco_rs::wrappers::{MjData, mj_editing::MjsBody, traits::ModelType};
+use mujoco_rs::wrappers::{MjData, traits::ModelType};
 
 use crate::mujoco_simulation::{
     MujocoSimulationData,
@@ -23,7 +23,7 @@ impl MujocoBody {
     }
 
     fn extract_body(
-        e: On<MujocoSyncData<MjsBody>>,
+        e: On<MujocoSyncData<MujocoBody>>,
         body: Query<(&MujocoItemId, &MujocoItemOf)>,
         simulation: Query<&MujocoSimulationData>,
         mut commands: Commands,

@@ -3,7 +3,7 @@ use bevy::{
     mesh::PrimitiveTopology,
     prelude::*,
 };
-use mujoco_rs::wrappers::{SpecItem, mj_editing::MjsMesh};
+use mujoco_rs::wrappers::SpecItem;
 
 use crate::{
     mesh_loaders::MeshLoaderSettings,
@@ -106,7 +106,7 @@ impl MujocoMeshAsset {
     }
 
     fn extract_mesh(
-        e: On<MujocoSyncData<MjsMesh>>,
+        e: On<MujocoSyncData<MujocoMeshAsset>>,
         mesh: Query<(&MujocoItemId, &MujocoItemOf)>,
         simulation: Query<(&MujocoSimulationData, &MujocoSimulation)>,
         mut spec_assets: ResMut<Assets<MujocoSpec>>,

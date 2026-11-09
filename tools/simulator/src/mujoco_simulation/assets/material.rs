@@ -1,5 +1,4 @@
 use bevy::prelude::*;
-use mujoco_rs::wrappers::mj_editing::MjsMaterial;
 
 use crate::mujoco_simulation::{
     MujocoSimulationData,
@@ -42,7 +41,7 @@ impl MujocoMaterialAsset {
     }
 
     fn extract_material(
-        e: On<MujocoSyncData<MjsMaterial>>,
+        e: On<MujocoSyncData<MujocoMaterialAsset>>,
         materials: Query<(&MujocoItemId, &MujocoItemOf)>,
         simulation: Query<&MujocoSimulationData>,
         mut commands: Commands,

@@ -1,13 +1,17 @@
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
-use bevy::{asset::AssetEventSystems, prelude::*};
+use bevy::{
+    asset::AssetEventSystems,
+    ecs::{relationship::RelationshipTarget, world::CommandQueue},
+    prelude::*,
+};
 use mujoco_rs::prelude::*;
-use mujoco_rs::wrappers::SpecItem;
-use mujoco_rs::wrappers::mj_editing::{MjsBody, MjsGeom, MjsMaterial, MjsMesh};
 
-use crate::mujoco_simulation::identification::{
-    MujocoItemId, MujocoItemIndex, MujocoItemName, MujocoItemOf,
+use crate::mujoco_simulation::{
+    assets::{material::MujocoMaterialAsset, mesh::MujocoMeshAsset},
+    identification::{MujocoItemId, MujocoItemIndex, MujocoItemName, MujocoItemOf, MujocoItems},
+    world_items::{body::MujocoBody, geom::MujocoGeom},
 };
 
 use super::{
@@ -19,27 +23,23 @@ pub(super) fn plugin(app: &mut App) {
     app.add_systems(
         PostUpdate,
         check_spec_asset_modified.after(AssetEventSystems),
-        // (init_simulation, sync_simulation_models)
-        //     .chain()
-        //     .after(AssetEventSystems),
     )
     .add_observer(on_simulation_inserted)
     .add_observer(recompile_spec)
-    .add_observer(sync_simulation_hierarchy);
-    // .add_systems(FixedUpdate, sync_simulation_data);
+    .add_observer(reconcile_hierarchy);
 }
 
 // Triggered for every item entity that needs to be updated after a MujocoSpec
 // is recompiled.
 #[derive(EntityEvent, Reflect, Debug, Deref, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct MujocoSyncData<Scope: SpecItem>(
+pub struct MujocoSyncData<Scope: super::MujocoItem>(
     #[event_target]
     #[deref]
     pub Entity,
     #[reflect(ignore)] std::marker::PhantomData<fn() -> Scope>,
 );
 
-impl<Scope: SpecItem> MujocoSyncData<Scope> {
+impl<Scope: super::MujocoItem> MujocoSyncData<Scope> {
     pub fn new(entity: Entity) -> Self {
         Self(entity, std::marker::PhantomData)
     }
@@ -159,143 +159,144 @@ fn recompile_spec(
     Ok(())
 }
 
-fn sync_simulation_hierarchy(
+fn reconcile_hierarchy(
     e: On<MujocoSpecRecompiled>,
-    sim: Query<(&MujocoSimulation, &MujocoItemIndex)>,
-    mut spec_assets: ResMut<Assets<MujocoSpec>>,
+    sim: Query<(
+        &MujocoSimulationData,
+        &MujocoItemIndex,
+        Option<&MujocoItems>,
+    )>,
+    named_items: Query<(), With<MujocoItemName>>,
     mut commands: Commands,
 ) -> Result {
-    info!("Syncing simulation hierarchy for {:?}", e.entity());
+    let (data, index, items) = sim.get(e.entity())?;
 
-    let Ok((sim, index)) = sim.get(e.entity()) else {
-        error!("Simulation entity should have MujocoSimulationData after recompile");
-        return Ok(());
-    };
-
-    let spec = spec_assets
-        .get_mut_untracked(&sim.0)
-        .ok_or("Spec asset does not exist")?
-        .spec();
+    let model = data.model();
 
     let mut entities_to_retain = BTreeSet::new();
+    let mut sync_queue = CommandQueue::default();
+    let mut sync_commands = commands.rebound_to(&mut sync_queue);
 
-    for mesh in spec.mesh_iter() {
-        if let Some(entity) = index.get_by_name::<MjsMesh>(mesh.name()) {
-            entities_to_retain.insert(entity);
-            commands
-                .entity(entity)
-                .trigger(MujocoSyncData::<MjsMesh>::new);
-        } else {
-            let mut entity_commands = commands.spawn((
-                MujocoItemName::new::<MjsMesh>(mesh.name().to_owned()),
-                MujocoItemOf(e.entity()),
-                ChildOf(e.entity()),
-                Name::new(format!("{} (Asset type: MjsMesh)", mesh.name())),
-            ));
-            if let Some(id) = mesh.id() {
-                entity_commands.insert(MujocoItemId::new::<MjsMesh>(id));
-            }
-            entities_to_retain.insert(entity_commands.id());
-            entity_commands.trigger(MujocoSyncData::<MjsMesh>::new);
-        }
-    }
-
-    for material in spec.material_iter() {
-        if let Some(entity) = index.get_by_name::<MjsMaterial>(material.name()) {
-            entities_to_retain.insert(entity);
-            commands
-                .entity(entity)
-                .trigger(MujocoSyncData::<MjsMaterial>::new);
-        } else {
-            let mut entity_commands = commands.spawn((
-                MujocoItemName::new::<MjsMaterial>(material.name().to_owned()),
-                MujocoItemOf(e.entity()),
-                ChildOf(e.entity()),
-                Name::new(format!("{} (Asset type: MjsMaterial)", material.name())),
-            ));
-            if let Some(id) = material.id() {
-                entity_commands.insert(MujocoItemId::new::<MjsMaterial>(id));
-            }
-            entities_to_retain.insert(entity_commands.id());
-            entity_commands.trigger(MujocoSyncData::<MjsMaterial>::new);
-        }
-    }
-
-    fn recurse(
-        body: &MjsBody,
+    #[allow(clippy::too_many_arguments)]
+    fn sync_item<Scope: super::MujocoItem + 'static>(
+        id: usize,
+        name: Option<&str>,
         parent: Entity,
         sim: Entity,
         index: &MujocoItemIndex,
+        named_items: &Query<(), With<MujocoItemName>>,
         commands: &mut Commands,
-        entities_to_retain: &mut BTreeSet<Entity>,
-    ) {
-        let body_entity = if let Some(entity) = index.get_by_name::<MjsBody>(body.name()) {
-            entities_to_retain.insert(entity);
-            commands
-                .entity(entity)
-                .insert(ChildOf(parent))
-                .trigger(MujocoSyncData::<MjsBody>::new);
-            entity
-        } else {
-            let mut entity_commands = commands.spawn((
-                MujocoItemName::new::<MjsBody>(body.name().to_owned()),
-                MujocoItemOf(sim),
-                ChildOf(parent),
-                Name::new(format!("{} (MjsBody)", body.name())),
-            ));
-            if let Some(id) = body.id() {
-                entity_commands.insert(MujocoItemId::new::<MjsBody>(id));
-            }
-            entities_to_retain.insert(entity_commands.id());
-            entity_commands.trigger(MujocoSyncData::<MjsBody>::new);
-            entity_commands.id()
+        sync_commands: &mut Commands,
+        retained: &mut BTreeSet<Entity>,
+    ) -> Entity {
+        let name = name.filter(|name| !name.is_empty());
+
+        let existing = match name {
+            Some(name) => index.get_by_name::<Scope>(name),
+            None => index
+                .get_by_id::<Scope>(id)
+                .filter(|entity| !named_items.contains(*entity)),
         };
 
-        for child in body.body_iter(false) {
-            recurse(child, body_entity, sim, index, commands, entities_to_retain);
-        }
-
-        for geom in body.geom_iter(false) {
-            if let Some(entity) = index.get_by_name::<MjsGeom>(geom.name()) {
-                entities_to_retain.insert(entity);
-                commands
-                    .entity(entity)
-                    .insert(ChildOf(body_entity))
-                    .trigger(MujocoSyncData::<MjsGeom>::new);
-            } else {
-                let mut entity_commands = commands.spawn((
-                    MujocoItemName::new::<MjsGeom>(geom.name().to_owned()),
-                    MujocoItemOf(sim),
-                    ChildOf(body_entity),
-                    Name::new(format!("{} (MjsGeom)", geom.name())),
-                ));
-                if let Some(id) = geom.id() {
-                    entity_commands.insert(MujocoItemId::new::<MjsGeom>(id));
-                }
-                entities_to_retain.insert(entity_commands.id());
-                entity_commands.trigger(MujocoSyncData::<MjsGeom>::new);
+        let mut entity = if let Some(existing) = existing {
+            commands.entity(existing)
+        } else {
+            let mut entity = commands.spawn(MujocoItemOf(sim));
+            if let Some(name) = name {
+                entity.insert(MujocoItemName::new::<Scope>(name));
             }
-        }
+            entity
+        };
+
+        entity.insert((
+            MujocoItemId::new::<Scope>(id),
+            ChildOf(parent),
+            Name::new(format!(
+                "{} ({:?} {id})",
+                name.unwrap_or("<unnamed>"),
+                Scope::ITEM_TYPE
+            )),
+        ));
+
+        retained.insert(entity.id());
+
+        sync_commands.trigger(MujocoSyncData::<Scope>::new(entity.id()));
+
+        entity.id()
     }
 
-    recurse(
-        spec.world_body(),
-        e.entity(),
-        e.entity(),
-        index,
-        &mut commands,
-        &mut entities_to_retain,
-    );
+    for id in 0..model.nmesh() as usize {
+        sync_item::<MujocoMeshAsset>(
+            id,
+            model.id_to_name(MjtObj::mjOBJ_MESH, id),
+            e.entity(),
+            e.entity(),
+            index,
+            &named_items,
+            &mut commands,
+            &mut sync_commands,
+            &mut entities_to_retain,
+        );
+    }
 
-    for entity in index.iter_entities() {
+    for id in 0..model.nmat() as usize {
+        sync_item::<MujocoMaterialAsset>(
+            id,
+            model.id_to_name(MjtObj::mjOBJ_MATERIAL, id),
+            e.entity(),
+            e.entity(),
+            index,
+            &named_items,
+            &mut commands,
+            &mut sync_commands,
+            &mut entities_to_retain,
+        );
+    }
+
+    let mut bodies = Vec::new();
+    // Compiled bodies are ordered parent first; body zero is the world body.
+    for id in 0..model.nbody() as usize {
+        let parent = if id == 0 {
+            e.entity()
+        } else {
+            bodies[model.body_parentid()[id] as usize]
+        };
+        bodies.push(sync_item::<MujocoBody>(
+            id,
+            model.id_to_name(MjtObj::mjOBJ_BODY, id),
+            parent,
+            e.entity(),
+            index,
+            &named_items,
+            &mut commands,
+            &mut sync_commands,
+            &mut entities_to_retain,
+        ));
+    }
+
+    for id in 0..model.ngeom() as usize {
+        sync_item::<MujocoGeom>(
+            id,
+            model.id_to_name(MjtObj::mjOBJ_GEOM, id),
+            bodies[model.geom_bodyid()[id] as usize],
+            e.entity(),
+            index,
+            &named_items,
+            &mut commands,
+            &mut sync_commands,
+            &mut entities_to_retain,
+        );
+    }
+
+    for entity in items.into_iter().flat_map(MujocoItems::iter) {
         if !entities_to_retain.contains(&entity) {
-            info!(
-                "Despawning entity {:?} because it is no longer in the spec",
-                entity
-            );
-            commands.entity(entity).despawn();
+            commands.entity(entity).try_despawn();
         }
     }
+
+    // Queuing after reconciliation ensures that all event receivers see the
+    // completed hierarchy.
+    commands.append(&mut sync_queue);
 
     Ok(())
 }

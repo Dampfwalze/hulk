@@ -4,6 +4,7 @@ pub mod asset_loader;
 pub mod assets;
 pub mod components;
 mod conversion;
+pub mod groups;
 pub mod identification;
 pub mod simulation_step;
 pub mod simulation_sync;
@@ -24,6 +25,7 @@ pub fn plugin(app: &mut App) {
         simulation_step::plugin,
         assets::plugin,
         world_items::plugin,
+        groups::plugin,
     ));
 }
 
@@ -31,25 +33,33 @@ pub trait MujocoItem {
     const ITEM_TYPE: MujocoItemType;
 }
 
+pub trait MujocoGroupItem: MujocoItem {}
+
 macro_rules! impl_mj_item {
-    ($($item_type:ident => $type:ident),+ $(,)?) => {
+    (@group $type:ty) => {
+        impl $crate::mujoco_simulation::MujocoGroupItem for $type {}
+    };
+    ($($item_type:ident => $type:ty$(:$group:ident)?),+ $(,)?) => {
         #[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum MujocoItemType {
             $($item_type,)+
         }
 
         $(
-        impl $crate::mujoco_simulation::MujocoItem for ::mujoco_rs::wrappers::mj_editing::$type {
+
+        impl $crate::mujoco_simulation::MujocoItem for $type {
             const ITEM_TYPE: $crate::mujoco_simulation::MujocoItemType =
                 $crate::mujoco_simulation::MujocoItemType::$item_type;
         }
+
+        $(impl_mj_item!(@$group $type);)?
         )+
     };
 }
 
 impl_mj_item!(
-    Body => MjsBody,
-    Geom => MjsGeom,
-    Mesh => MjsMesh,
-    Material => MjsMaterial,
+    Body => world_items::body::MujocoBody,
+    Geom => world_items::geom::MujocoGeom: group,
+    Mesh => assets::mesh::MujocoMeshAsset,
+    Material => assets::material::MujocoMaterialAsset,
 );

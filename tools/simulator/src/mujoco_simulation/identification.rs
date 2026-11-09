@@ -26,12 +26,18 @@ pub struct MujocoItems(Vec<Entity>);
 #[relationship(relationship_target = MujocoItems)]
 pub struct MujocoItemOf(pub Entity);
 
+/// A named item's identity within its simulation and item type, across
+/// compilations. Unnamed items have no name component.
 #[derive(Component, Reflect, Debug, Clone, PartialEq, Eq, Hash)]
 #[require(MujocoItemOf = Required)]
 #[reflect(Component)]
 #[component(immutable, on_insert = MujocoItemName::on_inserted, on_discard = MujocoItemName::on_discarded)]
 pub struct MujocoItemName(pub super::MujocoItemType, pub String);
 
+/// The item's index in the current compiled model, refreshed on every
+/// compilation. IDs are reused after re-compilation. ID-only entities may
+/// represent different items after re-compilation. User components on them are
+/// unsupported; use named items when identity continuity is needed.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[require(MujocoItemOf = Required)]
 #[component(immutable, on_insert = MujocoItemId::on_inserted, on_discard = MujocoItemId::on_discarded)]
@@ -91,10 +97,6 @@ impl MujocoItemIndex {
 
     pub fn get_by_id<Scope: super::MujocoItem + 'static>(&self, id: usize) -> Option<Entity> {
         self.by_id.get(&(Scope::ITEM_TYPE, id)).copied()
-    }
-
-    pub fn iter_entities(&self) -> impl Iterator<Item = Entity> + '_ {
-        self.by_name.values().copied()
     }
 }
 
