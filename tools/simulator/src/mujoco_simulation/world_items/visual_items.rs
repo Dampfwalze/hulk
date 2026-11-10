@@ -66,11 +66,16 @@ fn build_material<T: VisualItem>(
         }
         effective
     } else {
+        let rgba = visual
+            .rgba()
+            .ok_or("Visual without a material must have RGBA")?;
         StandardMaterial {
-            base_color: visual
-                .rgba()
-                .ok_or("Visual without a material must have RGBA")?
-                .into(),
+            base_color: rgba.into(),
+            alpha_mode: if rgba.alpha < 1.0 {
+                AlphaMode::Blend
+            } else {
+                AlphaMode::Opaque
+            },
             ..Default::default()
         }
     };
