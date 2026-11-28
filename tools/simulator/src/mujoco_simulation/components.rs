@@ -13,6 +13,7 @@ use super::asset_loader::MujocoSpec;
 pub(super) fn plugin(app: &mut App) {
     app.register_type::<MujocoSimulation>()
         .register_type::<MujocoSimulationData>()
+        .register_type::<MujocoCompilationError>()
         .register_type::<ModelHandle>();
 }
 
@@ -36,6 +37,17 @@ pub struct MujocoSimulationData {
     #[deref]
     pub data: MjData<ModelHandle>,
     pub revision: usize,
+}
+
+/// The last compile attempt failed. Any displayed items are from the last
+/// successful compile.
+#[derive(Component, Reflect, Debug)]
+#[reflect(Component)]
+#[component(immutable)]
+pub struct MujocoCompilationError {
+    pub spec: AssetId<MujocoSpec>,
+    pub revision: usize,
+    pub error: String,
 }
 
 /// A wrapper around `Arc<MjModel>` that also implements ModelTypeMut, allowing

@@ -49,11 +49,17 @@ impl<Scope: super::MujocoItem> MujocoSyncData<Scope> {
 #[derive(EntityEvent, Reflect, Debug, Deref, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MujocoSpecRecompiled(pub Entity);
 
+/// Fired on the simulation after its [`MujocoCompilationError`] is available.
+#[derive(EntityEvent, Debug)]
+pub struct MujocoSpecCompilationFailed {
+    pub entity: Entity,
+    pub error: MjEditError,
+}
+
 #[derive(EntityEvent, Reflect, Debug, Deref, Clone, Copy, PartialEq, Eq, Hash)]
 struct Recompile(pub Entity);
 
-/// Tracks the current identity of referenced MujocoSpec, to track source
-/// replacement
+/// Spec instance used by the last compile attempt, including failed attempts.
 #[derive(Component, PartialEq, Eq)]
 struct SpecIdentity(MujocoSpecId);
 
@@ -85,22 +91,29 @@ fn check_spec_asset_modified(
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn recompile_spec(
     e: On<Recompile>,
     mut sims: Query<(
         &MujocoSimulation,
         Option<&mut MujocoSimulationData>,
         Option<&SpecIdentity>,
+        Option<&MujocoCompilationError>,
     )>,
     mut spec_assets: ResMut<Assets<MujocoSpec>>,
     mut commands: Commands,
 ) -> Result {
-    let (sim, data, compiled_source) = sims.get_mut(e.0).unwrap();
+    let (sim, data, previous_source, failure) = sims.get_mut(e.0).unwrap();
     let spec = spec_assets
         .get_mut_untracked(&sim.0)
         .ok_or("Spec asset does not exist")?;
 
     let source = SpecIdentity(spec.instance_id());
+    let same_source = previous_source == Some(&source);
+    let revision = spec.revision();
+    if same_source && failure.is_some_and(|failure| failure.revision == revision) {
+        return Ok(());
+    }
 
     static EMPTY_DATA: LazyLock<MjData<ModelHandle>> = LazyLock::new(|| {
         MjData::new(ModelHandle::new(
@@ -108,53 +121,51 @@ fn recompile_spec(
         ))
     });
 
-    if let Some(mut data) = data.filter(|_| compiled_source == Some(&source)) {
-        if data.revision == spec.revision() {
+    let result = if let Some(mut data) = data.filter(|_| same_source) {
+        if data.revision == revision {
             info!("Spec revision has not changed, skipping recompile");
             return Ok(());
         }
 
         let tmp_data = std::mem::replace(&mut data.data, EMPTY_DATA.clone());
 
-        match spec.recompile(tmp_data) {
-            Ok(mut tmp_data) => {
-                // mj_recompile restores integration state without refreshing
-                // derived poses. Compute them before publishing the new data.
-                tmp_data.forward();
-
-                data.data = tmp_data;
-                data.revision = spec.revision();
-            }
-            Err(err) => {
-                error!("Failed to recompile MujocoSpec: {:?}", err);
-                // MjData and MjModel have been deleted
-                commands.entity(e.entity()).remove::<MujocoSimulationData>();
-                return Ok(());
-            }
-        }
+        spec.recompile(tmp_data)
     } else {
         info!("Compiling MujocoSpec for simulation {:?}", sim.0);
-        let model = match spec.compile() {
-            Ok(model) => model,
-            Err(e) => {
-                error!("Failed to compile MujocoSpec: {:?}", e);
-                return Ok(());
-            }
-        };
+        spec.compile()
+            .map(|model| MjData::new(ModelHandle::new(model)))
+    };
 
-        let mut data = MjData::new(ModelHandle::new(model));
-        data.forward();
-
-        commands.entity(e.entity()).insert((
-            MujocoSimulationData {
-                data,
-                revision: spec.revision(),
-            },
-            source,
-        ));
+    let entity = e.entity();
+    match result {
+        Ok(mut data) => {
+            // mj_recompile restores integration state but does not refresh derived poses.
+            data.forward();
+            commands
+                .entity(entity)
+                .remove::<MujocoCompilationError>()
+                .insert((MujocoSimulationData { data, revision }, source));
+            commands.trigger(MujocoSpecRecompiled(entity));
+        }
+        Err(error) => {
+            error!(
+                "Failed to compile MujocoSpec {:?} for {entity}: {error}",
+                sim.0
+            );
+            commands
+                .entity(entity)
+                .remove::<MujocoSimulationData>()
+                .insert((
+                    MujocoCompilationError {
+                        spec: sim.0.id(),
+                        revision,
+                        error: error.to_string(),
+                    },
+                    source,
+                ));
+            commands.trigger(MujocoSpecCompilationFailed { entity, error });
+        }
     }
-
-    commands.trigger(MujocoSpecRecompiled(e.entity()));
 
     Ok(())
 }
