@@ -329,6 +329,13 @@ impl MujocoMeshAsset {
             let corner_uvs = expand(&uv.tex_coord, &uv.face_texcoord, data.face.len(), "UV")?;
 
             mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, corner_uvs);
+
+            if let Err(err) = mesh.generate_tangents() {
+                warn!(
+                    ?err,
+                    "Cannot generate compiled mesh tangents for normal maps"
+                );
+            }
         }
 
         Ok(mesh)

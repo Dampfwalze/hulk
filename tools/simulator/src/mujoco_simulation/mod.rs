@@ -63,4 +63,5 @@ impl_mj_item!(
     Site => world_items::site::MujocoSite: group,
     Mesh => assets::mesh::MujocoMeshAsset,
     Material => assets::material::MujocoMaterialAsset,
+    Texture => assets::texture::MujocoTextureAsset,
 );

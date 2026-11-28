@@ -52,6 +52,7 @@ pub enum MujocoGeomType {
 #[require(Transform, Visibility)]
 #[component(immutable)]
 pub struct MujocoGeom {
+    texture_size: Vec2,
     type_: MujocoGeomType,
     material: Option<Entity>,
     rgba: Option<LinearRgba>,
@@ -100,6 +101,7 @@ impl MujocoGeom {
 
         commands.entity(e.entity()).insert((
             Self {
+                texture_size: size.truncate(),
                 type_: match m.geom_type()[id] {
                     MjtGeomBase::mjGEOM_PLANE => MujocoGeomType::Plane {
                         half_extents: size.truncate(),
@@ -185,6 +187,10 @@ impl visual_items::VisualItem for MujocoGeom {
     fn rgba(&self) -> Option<LinearRgba> {
         self.rgba
     }
+
+    fn texture_size(&self) -> Vec2 {
+        self.texture_size
+    }
 }
 
 impl visual_items::MeshRecipe for MujocoGeomType {
@@ -200,15 +206,22 @@ impl visual_items::MeshRecipe for MujocoGeomType {
                     warn!("TODO: Infinite planes need a viewer extent policy");
                     return None;
                 }
-                PlaneMeshBuilder::new(Dir3::Z, half_extents * 2.0).build()
+
+                let mesh = PlaneMeshBuilder::new(Dir3::Z, half_extents * 2.0).build();
+
+                fix_plane_uvs(mesh, half_extents)
             }
             MujocoGeomType::Box { half_extents } => {
                 Cuboid::from_size(half_extents * 2.0).mesh().build()
             }
-            MujocoGeomType::Sphere { radius } => Sphere::new(radius).mesh().uv(32, 18),
-            MujocoGeomType::Ellipsoid { radii } => {
-                Sphere::new(1.0).mesh().uv(32, 18).scaled_by(radii)
+            MujocoGeomType::Sphere { radius } => {
+                Sphere::new(radius).mesh().uv(32, 18).rotated_by(z_up)
             }
+            MujocoGeomType::Ellipsoid { radii } => Sphere::new(1.0)
+                .mesh()
+                .uv(32, 18)
+                .rotated_by(z_up)
+                .scaled_by(radii),
             MujocoGeomType::Capsule {
                 radius,
                 half_length,
@@ -235,4 +248,25 @@ impl visual_items::MeshRecipe for MujocoGeomType {
             }
         }))
     }
+}
+
+/// Bevy generates plane UVs in the range [0, 1] from the border, MuJoCo expects
+/// them to be relative to global coordinates.
+fn fix_plane_uvs(mut mesh: Mesh, half_extents: Vec2) -> Mesh {
+    if let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    {
+        let uv: Vec<[f32; 2]> = positions
+            .iter()
+            .map(|position| {
+                [
+                    0.5 * (position[0] / half_extents.x + 1.0),
+                    0.5 * (1.0 - position[1] / half_extents.y),
+                ]
+            })
+            .collect();
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+    }
+
+    mesh
 }

@@ -9,7 +9,7 @@ use bevy::{
 use mujoco_rs::prelude::*;
 
 use crate::mujoco_simulation::{
-    assets::{material::MujocoMaterialAsset, mesh::MujocoMeshAsset},
+    assets::{material::MujocoMaterialAsset, mesh::MujocoMeshAsset, texture::MujocoTextureAsset},
     identification::{MujocoItemId, MujocoItemIndex, MujocoItemName, MujocoItemOf, MujocoItems},
     world_items::{body::MujocoBody, geom::MujocoGeom, site::MujocoSite},
 };
@@ -248,6 +248,15 @@ fn reconcile_hierarchy(
         sync_item::<MujocoMeshAsset>(
             id,
             model.id_to_name(MjtObjBase::mjOBJ_MESH, id),
+            e.entity(),
+            &mut ctx,
+        );
+    }
+
+    for id in 0..model.ntex() as usize {
+        sync_item::<MujocoTextureAsset>(
+            id,
+            model.id_to_name(MjtObjBase::mjOBJ_TEXTURE, id),
             e.entity(),
             &mut ctx,
         );

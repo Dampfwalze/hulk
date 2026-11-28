@@ -13,7 +13,7 @@ use mujoco_rs::{
     prelude::*,
     wrappers::{
         MjVfs,
-        mj_editing::{MjsHfield, MjsMesh, MjsSkin, MjsTexture, MjtBuiltin},
+        mj_editing::{MjsHfield, MjsMesh, MjsSkin, MjsTexture, MjtBuiltin, MjtEmbed},
         traits::ModelTypeMut,
     },
 };
@@ -205,7 +205,21 @@ impl AssetLoader for MjcfLoader {
             }
         }
 
-        let spec = spec.take();
+        let mut spec = spec.take();
+        // MuJoCo rejects embed=false for files served from an in-memory VFS.
+        // Bevy owns resource I/O, so retain the decoded pixels in the model.
+        for texture in spec.texture_iter_mut() {
+            if texture.builtin() == MjtBuiltin::mjBUILTIN_NONE
+                && !texture.file().is_empty()
+                && texture.embed() == MjtEmbed::mjEMBED_FALSE
+            {
+                warn!(
+                    file = texture.file(),
+                    "Embedding by-reference texture for Bevy's in-memory VFS"
+                );
+                texture.set_embed(MjtEmbed::mjEMBED_TRUE);
+            }
+        }
 
         Ok(MujocoSpec {
             // SAFETY: Never cloned yet (so <model> still allowed), and nothing attached yet

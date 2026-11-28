@@ -43,6 +43,7 @@ pub enum MujocoSiteType {
 #[require(Transform, Visibility)]
 #[component(immutable)]
 pub struct MujocoSite {
+    texture_size: Vec2,
     type_: MujocoSiteType,
     material: Option<Entity>,
     rgba: Option<LinearRgba>,
@@ -85,6 +86,7 @@ impl MujocoSite {
 
         commands.entity(e.entity()).insert((
             Self {
+                texture_size: size.truncate(),
                 type_: match model.site_type()[id] {
                     MjtGeomBase::mjGEOM_MESH => {
                         let dataid = usize::try_from(model.site_dataid()[id])
@@ -136,6 +138,10 @@ impl visual_items::VisualItem for MujocoSite {
     fn rgba(&self) -> Option<LinearRgba> {
         self.rgba
     }
+
+    fn texture_size(&self) -> Vec2 {
+        self.texture_size
+    }
 }
 
 impl visual_items::MeshRecipe for MujocoSiteType {
@@ -143,7 +149,9 @@ impl visual_items::MeshRecipe for MujocoSiteType {
         let z_up = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
         Some(VisualMesh::Mesh(match *self {
             MujocoSiteType::Mesh(source) => return Some(VisualMesh::Entity(source)),
-            MujocoSiteType::Sphere { radius } => Sphere::new(radius).mesh().uv(32, 18),
+            MujocoSiteType::Sphere { radius } => {
+                Sphere::new(radius).mesh().uv(32, 18).rotated_by(z_up)
+            }
             MujocoSiteType::Capsule {
                 radius,
                 half_length,
@@ -154,9 +162,11 @@ impl visual_items::MeshRecipe for MujocoSiteType {
             .mesh()
             .build()
             .rotated_by(z_up),
-            MujocoSiteType::Ellipsoid { radii } => {
-                Sphere::new(1.0).mesh().uv(32, 18).scaled_by(radii)
-            }
+            MujocoSiteType::Ellipsoid { radii } => Sphere::new(1.0)
+                .mesh()
+                .uv(32, 18)
+                .rotated_by(z_up)
+                .scaled_by(radii),
             MujocoSiteType::Cylinder {
                 radius,
                 half_length,

@@ -3,7 +3,9 @@ use bevy::{
     reflect::{GetTypeRegistration, Typed},
 };
 
-use crate::mujoco_simulation::assets::{MujocoAssetHandle, material::MujocoMaterialAsset};
+use crate::mujoco_simulation::assets::{
+    MujocoAssetHandle, material::MujocoMaterialAsset, material_extension::MujocoMaterial,
+};
 
 /// Shared visual item policy; sites and geoms retain distinct extracted
 /// components.
@@ -13,6 +15,8 @@ pub(super) trait VisualItem: Component {
     fn recipe(&self) -> Self::MeshRecipe;
     fn material(&self) -> Option<Entity>;
     fn rgba(&self) -> Option<LinearRgba>;
+    /// Compiled X/Y sizes used by MuJoCo's texuniform scaling.
+    fn texture_size(&self) -> Vec2;
 }
 
 /// A comparable geometry recipe. Building it must be cheap; mesh generation is
@@ -49,32 +53,46 @@ struct GeneratedVisualMesh<Recipe> {
 
 fn build_material<T: VisualItem>(
     e: On<Insert<T>>,
-    query: Query<(&T, Option<&MeshMaterial3d<StandardMaterial>>)>,
-    material_assets: Query<(&MujocoMaterialAsset, &MujocoAssetHandle<StandardMaterial>)>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    query: Query<(&T, Option<&MeshMaterial3d<MujocoMaterial>>)>,
+    material_assets: Query<(&MujocoMaterialAsset, &MujocoAssetHandle<MujocoMaterial>)>,
+    mut materials: ResMut<Assets<MujocoMaterial>>,
     mut commands: Commands,
 ) -> Result {
     let (visual, owned_material) = query.get(e.entity)?;
     let effective_material = if let Some(material_entity) = visual.material() {
         let (material, base_handle) = material_assets.get(material_entity)?;
+
         let mut effective = materials
             .get(&base_handle.0)
             .ok_or("Base material asset is not loaded")?
             .clone();
+
         if let Some(rgba) = visual.rgba() {
             material.apply_bevy_rgba(&mut effective, rgba);
         }
+
+        if material.texuniform {
+            let size = visual
+                .texture_size()
+                .map(|value| if value > 0.0 { value } else { 1.0 });
+            effective.base.uv_transform *= bevy::math::Affine2::from_scale(size);
+        }
+
         effective
     } else {
         let rgba = visual
             .rgba()
             .ok_or("Visual without a material must have RGBA")?;
-        StandardMaterial {
-            base_color: rgba.into(),
-            alpha_mode: if rgba.alpha < 1.0 {
-                AlphaMode::Blend
-            } else {
-                AlphaMode::Opaque
+
+        MujocoMaterial {
+            base: StandardMaterial {
+                base_color: rgba.into(),
+                alpha_mode: if rgba.alpha < 1.0 {
+                    AlphaMode::Blend
+                } else {
+                    AlphaMode::Opaque
+                },
+                ..Default::default()
             },
             ..Default::default()
         }
@@ -119,7 +137,7 @@ fn build_mesh<T: VisualItem>(
         return Ok(());
     }
 
-    let new_mesh = match recipe.mesh() {
+    let mut new_mesh = match recipe.mesh() {
         Some(VisualMesh::Mesh(mesh)) => mesh,
         Some(VisualMesh::Entity(source)) => match sources.get(source) {
             Ok(source) => {
@@ -138,6 +156,12 @@ fn build_mesh<T: VisualItem>(
             return Ok(());
         }
     };
+
+    if new_mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0)
+        && let Err(err) = new_mesh.generate_tangents()
+    {
+        warn!(?err, "Cannot generate visual mesh tangents for normal maps");
+    }
 
     let handle = if let Some((generated, mesh)) = owned {
         meshes.insert(generated.asset, new_mesh)?;
@@ -160,7 +184,7 @@ fn build_mesh<T: VisualItem>(
 fn remove_visual<T: VisualItem>(e: On<Remove<T>>, mut commands: Commands) {
     commands.entity(e.entity).try_remove::<(
         Mesh3d,
-        MeshMaterial3d<StandardMaterial>,
+        MeshMaterial3d<MujocoMaterial>,
         GeneratedVisualMesh<T::MeshRecipe>,
     )>();
 }
