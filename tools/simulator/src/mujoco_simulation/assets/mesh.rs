@@ -8,7 +8,7 @@ use mujoco_rs::wrappers::SpecItem;
 use crate::{
     mesh_loaders::MeshLoaderSettings,
     mujoco_simulation::{
-        MujocoSimulation, MujocoSimulationData, MujocoSpec,
+        MjSpecStore, MujocoSimulation, MujocoSimulationData, MujocoSpec,
         asset_loader::resolve_resource_path,
         conversion::MujocoToBevy,
         identification::{MujocoItemId, MujocoItemOf},
@@ -109,7 +109,8 @@ impl MujocoMeshAsset {
         e: On<MujocoSyncData<MujocoMeshAsset>>,
         mesh: Query<(&MujocoItemId, &MujocoItemOf)>,
         simulation: Query<(&MujocoSimulationData, &MujocoSimulation)>,
-        mut spec_assets: ResMut<Assets<MujocoSpec>>,
+        spec_assets: Res<Assets<MujocoSpec>>,
+        spec_store: NonSend<MjSpecStore>,
         mut commands: Commands,
     ) -> Result {
         let (id, &MujocoItemOf(sim_entity)) = mesh.get(e.entity())?;
@@ -119,11 +120,13 @@ impl MujocoMeshAsset {
 
         let model = data.model();
 
-        let mut spec_asset = spec_assets
-            .get_mut(&sim.0)
+        let spec_asset = spec_assets
+            .get(&sim.0)
             .ok_or("Simulation spec asset not loaded")?;
         let asset_source = spec_asset.asset_source();
-        let spec = spec_asset.spec();
+        let spec = spec_store
+            .get(&sim.0)
+            .ok_or("Simulation spec not extracted to main-thread store")?;
         let spec_mesh = spec
             .mesh_iter()
             .find(|mesh| mesh.id() == Some(id))

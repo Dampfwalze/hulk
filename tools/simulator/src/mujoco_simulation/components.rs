@@ -8,7 +8,7 @@ use mujoco_rs::{
 
 use crate::mujoco_simulation::identification::MujocoItemIndex;
 
-use super::asset_loader::MujocoSpec;
+use super::spec::MujocoSpec;
 
 pub(super) fn plugin(app: &mut App) {
     app.register_type::<MujocoSimulation>()

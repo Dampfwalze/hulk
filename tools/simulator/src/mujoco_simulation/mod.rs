@@ -8,16 +8,23 @@ pub mod groups;
 pub mod identification;
 pub mod simulation_step;
 pub mod simulation_sync;
+pub mod spec;
+pub mod vfs;
 pub mod world_items;
 
 #[cfg(test)]
 mod playground;
 
-pub use asset_loader::MujocoSpec;
 pub use components::*;
+pub use spec::{
+    EditableMujocoItem, MjSpecExt, MjSpecStore, MujocoSpec, MujocoSpecSyncSystems, MujocoSpecs,
+};
+pub use vfs::MujocoVfs;
 
 pub fn plugin(app: &mut App) {
     app.add_plugins((
+        vfs::plugin,
+        spec::plugin,
         asset_loader::plugin,
         identification::plugin,
         components::plugin,

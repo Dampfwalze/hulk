@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use bevy::{
-    asset::AssetEventSystems,
     ecs::{relationship::RelationshipTarget, world::CommandQueue},
     prelude::*,
 };
@@ -15,14 +14,15 @@ use crate::mujoco_simulation::{
 };
 
 use super::{
-    asset_loader::{MujocoSpec, MujocoSpecId},
     components::*,
+    spec::{MjSpecExt, MujocoSpec, MujocoSpecId, MujocoSpecSyncSystems, MujocoSpecs},
+    vfs::MujocoVfs,
 };
 
 pub(super) fn plugin(app: &mut App) {
     app.add_systems(
         PostUpdate,
-        check_spec_asset_modified.after(AssetEventSystems),
+        check_spec_asset_modified.after(MujocoSpecSyncSystems),
     )
     .add_observer(on_simulation_inserted)
     .add_observer(recompile_spec)
@@ -100,17 +100,18 @@ fn recompile_spec(
         Option<&SpecIdentity>,
         Option<&MujocoCompilationError>,
     )>,
-    mut spec_assets: ResMut<Assets<MujocoSpec>>,
+    mut specs: MujocoSpecs,
+    vfs: Res<MujocoVfs>,
     mut commands: Commands,
 ) -> Result {
     let (sim, data, previous_source, failure) = sims.get_mut(e.0).unwrap();
-    let spec = spec_assets
-        .get_mut_untracked(&sim.0)
+    let metadata = specs
+        .metadata(&sim.0)
         .ok_or("Spec asset does not exist")?;
 
-    let source = SpecIdentity(spec.instance_id());
+    let source = SpecIdentity(metadata.instance_id());
     let same_source = previous_source == Some(&source);
-    let revision = spec.revision();
+    let revision = metadata.revision();
     if same_source && failure.is_some_and(|failure| failure.revision == revision) {
         return Ok(());
     }
@@ -127,12 +128,18 @@ fn recompile_spec(
             return Ok(());
         }
 
+        let spec = specs
+            .get_mut_untracked(&sim.0)
+            .ok_or("Spec asset is not loaded in store")?;
         let tmp_data = std::mem::replace(&mut data.data, EMPTY_DATA.clone());
 
-        spec.recompile(tmp_data)
+        spec.recompile_with(&vfs, tmp_data)
     } else {
         info!("Compiling MujocoSpec for simulation {:?}", sim.0);
-        spec.compile()
+        let spec = specs
+            .get_mut_untracked(&sim.0)
+            .ok_or("Spec asset is not loaded in store")?;
+        spec.compile_with(&vfs)
             .map(|model| MjData::new(ModelHandle::new(model)))
     };
 
