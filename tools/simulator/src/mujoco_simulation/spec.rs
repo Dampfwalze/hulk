@@ -5,11 +5,9 @@ use bevy::{
     prelude::*,
 };
 use mujoco_rs::{
-    mujoco_c,
     prelude::*,
-    wrappers::{
-        mj_editing::{MjsBody, MjsGeom, MjsMaterial, MjsMesh, MjsSite, MjsTexture, SendableSpec},
-        traits::ModelTypeMut,
+    wrappers::mj_editing::{
+        MjsBody, MjsGeom, MjsMaterial, MjsMesh, MjsSite, MjsTexture, SendableSpec,
     },
 };
 
@@ -230,56 +228,6 @@ impl MujocoSpecs<'_> {
     }
 }
 
-/// Compilation helpers directly on [`MjSpec`] using the shared [`MujocoVfs`].
-pub trait MjSpecExt {
-    fn compile_with(&mut self, vfs: &MujocoVfs) -> Result<MjModel, MjEditError>;
-
-    fn recompile_with<M: ModelTypeMut>(
-        &mut self,
-        vfs: &MujocoVfs,
-        data: MjData<M>,
-    ) -> Result<MjData<M>, MjEditError>;
-}
-
-impl MjSpecExt for MjSpec {
-    fn compile_with(&mut self, vfs: &MujocoVfs) -> Result<MjModel, MjEditError> {
-        vfs.read(|mj_vfs| self.compile_with_vfs(mj_vfs))
-    }
-
-    fn recompile_with<M: ModelTypeMut>(
-        &mut self,
-        vfs: &MujocoVfs,
-        mut data: MjData<M>,
-    ) -> Result<MjData<M>, MjEditError> {
-        let raw_spec = unsafe { self.ffi_mut() };
-
-        let result = vfs.read(|mj_vfs| {
-            let raw_vfs = mj_vfs.ffi();
-            let raw_model = unsafe { data.model_mut().ffi_mut() as *mut _ };
-            let raw_data = unsafe { data.ffi_mut() as *mut _ };
-            unsafe { mujoco_c::mj_recompile(raw_spec, raw_vfs, raw_model, raw_data) }
-        });
-
-        if result != 0 {
-            // data and model are deleted by MuJoCo when mj_recompile fails.
-            // Prevent double-free of the invalidated FFI pointers.
-            std::mem::forget(data);
-
-            let error = unsafe { mujoco_c::mjs_getError(raw_spec) };
-            let error = if error.is_null() {
-                "Unknown error".to_owned()
-            } else {
-                unsafe { std::ffi::CStr::from_ptr(error) }
-                    .to_string_lossy()
-                    .into_owned()
-            };
-            Err(MjEditError::CompileFailed(error))
-        } else {
-            Ok(data)
-        }
-    }
-}
-
 /// Maps an editable [`MujocoItem`] category directly to its `mujoco_rs` mutable
 /// spec handle.
 pub trait EditableMujocoItem: MujocoItem + 'static {
@@ -490,10 +438,7 @@ mod tests {
             .world()
             .resource::<AssetServer>()
             .load("mem://robot.xml");
-        let sim = app
-            .world_mut()
-            .spawn(MujocoSimulation(handle.clone()))
-            .id();
+        let sim = app.world_mut().spawn(MujocoSimulation(handle.clone())).id();
 
         #[derive(Resource, Default)]
         struct RecompileCount(usize);
@@ -553,7 +498,11 @@ mod tests {
         app.update();
         assert!(app.world().non_send::<MjSpecStore>().is_empty());
         assert_eq!(app.world().resource::<MujocoVfs>().ref_count(&mesh_path), 0);
-        assert!(!app.world().resource::<MujocoVfs>().contains_buffer(&mesh_path));
+        assert!(
+            !app.world()
+                .resource::<MujocoVfs>()
+                .contains_buffer(&mesh_path)
+        );
     }
 
     #[test]
@@ -584,10 +533,7 @@ mod tests {
             .world_mut()
             .resource_mut::<Assets<MujocoSpec>>()
             .add(v1_proxy);
-        let sim = app
-            .world_mut()
-            .spawn(MujocoSimulation(handle.clone()))
-            .id();
+        let sim = app.world_mut().spawn(MujocoSimulation(handle.clone())).id();
         app.update();
 
         assert!(

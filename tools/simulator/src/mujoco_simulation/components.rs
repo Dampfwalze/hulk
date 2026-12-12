@@ -43,7 +43,7 @@ pub struct MujocoSimulationData {
 /// successful compile.
 #[derive(Component, Reflect, Debug)]
 #[reflect(Component)]
-#[component(immutable)]
+#[component(immutable, storage = "SparseSet")]
 pub struct MujocoCompilationError {
     pub spec: AssetId<MujocoSpec>,
     pub revision: usize,

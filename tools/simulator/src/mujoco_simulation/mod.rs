@@ -6,6 +6,7 @@ pub mod components;
 mod conversion;
 pub mod groups;
 pub mod identification;
+pub mod scope;
 pub mod simulation_step;
 pub mod simulation_sync;
 pub mod spec;
@@ -15,10 +16,18 @@ pub mod world_items;
 #[cfg(test)]
 mod playground;
 
+#[allow(unused_imports)]
 pub use components::*;
-pub use spec::{
-    EditableMujocoItem, MjSpecExt, MjSpecStore, MujocoSpec, MujocoSpecSyncSystems, MujocoSpecs,
+#[allow(unused_imports)]
+pub use scope::{
+    MujocoAssemblyError, MujocoAssemblyFailed, MujocoInstance, MujocoInstanceKey, MujocoItemScope,
+    MujocoMount, MujocoPrivateSpec, MujocoScope, SCOPE_SEPARATOR,
 };
+#[allow(unused_imports)]
+pub use simulation_sync::{MujocoSimulationDirty, MujocoSimulationSyncSystems};
+#[allow(unused_imports)]
+pub use spec::{EditableMujocoItem, MjSpecStore, MujocoSpec, MujocoSpecSyncSystems, MujocoSpecs};
+#[allow(unused_imports)]
 pub use vfs::MujocoVfs;
 
 pub fn plugin(app: &mut App) {
@@ -26,6 +35,7 @@ pub fn plugin(app: &mut App) {
         vfs::plugin,
         spec::plugin,
         asset_loader::plugin,
+        scope::plugin,
         identification::plugin,
         components::plugin,
         simulation_sync::plugin,
