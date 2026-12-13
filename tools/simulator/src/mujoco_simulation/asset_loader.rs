@@ -129,11 +129,7 @@ impl AssetLoader for MjcfLoader {
 
         // SAFETY: Freshly parsed spec; never cloned and nothing attached.
         let sendable = unsafe { spec.into_sendable() };
-        Ok(MujocoSpec::from_sendable(
-            sendable,
-            vfs_leases,
-            asset_source,
-        ))
+        Ok(MujocoSpec::from_sendable(sendable, vfs_leases))
     }
 }
 
@@ -142,7 +138,7 @@ impl AssetLoader for MjcfLoader {
 /// The parser has already applied `assetdir` defaults to the compiler directories.
 ///
 /// (AI Slop)
-pub(super) fn resolve_resource_path(spec: &MjSpec, directory: &str, file: &str) -> PathBuf {
+fn resolve_resource_path(spec: &MjSpec, directory: &str, file: &str) -> PathBuf {
     fn join(base: &str, path: &str) -> String {
         let path = path.replace('\\', "/");
         if base.is_empty() || path.starts_with('/') || path.contains(":/") {

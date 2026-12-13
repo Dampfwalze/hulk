@@ -6,7 +6,6 @@ use bevy_inspector_egui::{bevy_egui::EguiPlugin, quick::WorldInspectorPlugin};
 use mujoco_rs::wrappers::{MjtGeom, SpecItem};
 
 mod client;
-mod mesh_loaders;
 mod mjcf_loader;
 mod mujoco_simulation;
 
@@ -50,7 +49,6 @@ fn main() {
     .add_plugins((
         // mjcf_loader::plugin,
         mujoco_simulation::plugin,
-        mesh_loaders::plugin,
     ))
     .add_systems(Startup, test_setup);
 

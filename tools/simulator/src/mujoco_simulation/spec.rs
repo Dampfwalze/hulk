@@ -1,5 +1,5 @@
 use bevy::{
-    asset::{AssetEventSystems, io::AssetSourceId},
+    asset::AssetEventSystems,
     ecs::system::SystemParam,
     platform::{cell::SyncCell, collections::HashMap},
     prelude::*,
@@ -38,18 +38,16 @@ bevy::utils::define_atomic_id!(MujocoSpecId);
 
 /// Bevy asset proxy for a MuJoCo specification.
 ///
-/// Metadata (`revision`, `instance_id`, `asset_source`) is readable from any
-/// worker thread via `Res<Assets<MujocoSpec>>`. The live [`MjSpec`] itself
-/// lives on the main thread inside [`MjSpecStore`] under the same
-/// [`AssetId<MujocoSpec>`] / [`Handle<MujocoSpec>`] key.
+/// Metadata (`revision`, `instance_id`) is readable from any worker thread via
+/// `Res<Assets<MujocoSpec>>`. The live [`MjSpec`] itself lives on the main
+/// thread inside [`MjSpecStore`] under the same [`AssetId<MujocoSpec>`] /
+/// [`Handle<MujocoSpec>`] key.
 #[derive(Asset, TypePath)]
 pub struct MujocoSpec {
     /// Freshly parsed spec awaiting one-time extraction onto the main thread.
     incoming: SyncCell<Option<SendableSpec>>,
     /// Keeps dependency buffers alive in [`MujocoVfs`] for this asset's lifetime.
     vfs_leases: Vec<VfsLease>,
-    /// Bevy reader namespace; the XML directory lives in `spec.modelfiledir`.
-    asset_source: AssetSourceId<'static>,
 
     instance_id: MujocoSpecId,
     revision: usize,
@@ -60,21 +58,15 @@ impl MujocoSpec {
         Self {
             incoming: SyncCell::new(None),
             vfs_leases: Vec::new(),
-            asset_source: AssetSourceId::Default,
             instance_id: MujocoSpecId::new(),
             revision: 0,
         }
     }
 
-    pub(crate) fn from_sendable(
-        spec: SendableSpec,
-        vfs_leases: Vec<VfsLease>,
-        asset_source: AssetSourceId<'static>,
-    ) -> Self {
+    pub(crate) fn from_sendable(spec: SendableSpec, vfs_leases: Vec<VfsLease>) -> Self {
         Self {
             incoming: SyncCell::new(Some(spec)),
             vfs_leases,
-            asset_source,
             instance_id: MujocoSpecId::new(),
             revision: 0,
         }
@@ -84,7 +76,6 @@ impl MujocoSpec {
         Self {
             incoming: SyncCell::new(None),
             vfs_leases: self.vfs_leases.clone(),
-            asset_source: self.asset_source.clone(),
             instance_id: MujocoSpecId::new(),
             revision: 0,
         }
@@ -104,10 +95,6 @@ impl MujocoSpec {
 
     pub fn instance_id(&self) -> MujocoSpecId {
         self.instance_id
-    }
-
-    pub fn asset_source(&self) -> AssetSourceId<'static> {
-        self.asset_source.clone()
     }
 }
 
@@ -524,11 +511,7 @@ mod tests {
         )
         .unwrap();
         // SAFETY: Freshly parsed spec; never cloned and nothing attached.
-        let v1_proxy = MujocoSpec::from_sendable(
-            unsafe { v1_spec.into_sendable() },
-            Vec::new(),
-            AssetSourceId::Default,
-        );
+        let v1_proxy = MujocoSpec::from_sendable(unsafe { v1_spec.into_sendable() }, Vec::new());
         let handle = app
             .world_mut()
             .resource_mut::<Assets<MujocoSpec>>()
@@ -549,11 +532,7 @@ mod tests {
         )
         .unwrap();
         // SAFETY: Freshly parsed spec; never cloned and nothing attached.
-        let v2_proxy = MujocoSpec::from_sendable(
-            unsafe { v2_spec.into_sendable() },
-            Vec::new(),
-            AssetSourceId::Default,
-        );
+        let v2_proxy = MujocoSpec::from_sendable(unsafe { v2_spec.into_sendable() }, Vec::new());
         app.world_mut()
             .resource_mut::<Assets<MujocoSpec>>()
             .insert(handle.id(), v2_proxy)

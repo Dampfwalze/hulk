@@ -1010,11 +1010,7 @@ mod tests {
         )
         .unwrap();
         // SAFETY: Freshly parsed spec; never cloned and nothing attached.
-        let late_proxy = MujocoSpec::from_sendable(
-            unsafe { late_spec.into_sendable() },
-            Vec::new(),
-            AssetSourceId::Default,
-        );
+        let late_proxy = MujocoSpec::from_sendable(unsafe { late_spec.into_sendable() }, Vec::new());
         app.world_mut()
             .resource_mut::<Assets<MujocoSpec>>()
             .insert(pending_handle.id(), late_proxy)
